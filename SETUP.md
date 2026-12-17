@@ -12,7 +12,7 @@ O botão **Esqueci minha senha** também redireciona para a página inicial do e
 
 ## 2. Criar a primeira conta administradora global da plataforma
 
-Essa função administra toda a plataforma ClariACE: instituições, operadores e relatórios. Ela não pertence a uma clínica. O formulário **Solicitar acesso** da calculadora é destinado somente a operadores.
+Essa função administra toda a plataforma ClariACE: instituições, operadores e relatórios. Ela não pertence a uma clínica. O formulário **Solicitar acesso** da calculadora atende técnicos e gestores da unidade.
 
 1. No Supabase, abra **Authentication → Users → Add user → Send invitation** e convide o e-mail individual da pessoa administradora da plataforma. O convite permite confirmar o endereço e definir uma senha própria.
 2. Depois que o usuário aparecer em **Authentication → Users**, abra o **SQL Editor** do projeto. Substitua `admin@empresa.com` pelo e-mail convidado e execute:
@@ -30,9 +30,23 @@ Não há uma senha inicial no código ou no banco. A pessoa convidada define a p
 
 Execute essa promoção somente para uma conta individual controlada por uma pessoa autorizada a administrar a plataforma ClariACE. Para adicionar outro administrador global, envie um convite separado e repita o `UPDATE` com o e-mail dele. Não compartilhe contas ou senhas do Supabase, nem use a chave `service_role` no site.
 
+Depois que existir um administrador global, novas contas confirmadas podem ser promovidas no painel **Administradores da plataforma**. O painel confere o cadastro e a confirmação do e-mail antes de conceder acesso global. A pessoa promovida deve entrar novamente para atualizar a sessão.
+
 ## 3. Aprovar operadores
 
 O operador solicita acesso com nome, instituição, e-mail e senha. Depois da confirmação do e-mail, a conta aparece no painel administrativo. O administrador escolhe a instituição e marca **Liberado**. O usuário poderá entrar após a aprovação.
+
+### Consulta por unidade
+
+Em **Gestores**, informe o e-mail e selecione a unidade. Confirme o cadastro. A pessoa deve criar uma conta com esse e-mail e confirmar a mensagem recebida. Pode deixar a instituição em branco no cadastro se usar apenas os relatórios. A permissão técnica é gerenciada separadamente em Operadores. A consulta permite baixar relatórios agregados com os nomes dos operadores da unidade, sem identificação de pacientes. Não concede permissão para gerir cadastros ou protocolos. Use Revogar acesso na aba Gestores para retirar a consulta. Transferir, remover ou desativar o acesso técnico ativo também revoga a consulta. Solicite novo login após a mudança.
+
+### Relatórios e referências
+
+**Uso por operador** soma eventos, inclusive repetições, nos últimos 7, 30 ou 60 dias. **Arquivo mensal** mantém somente totais após a expiração do detalhe. **Baixar Excel** consulta novamente o servidor e exporta todas as linhas do recorte. O registro de auditoria indica a solicitação de exportação, sem confirmar o salvamento do arquivo.
+
+Em **Instituições → Protocolo anterior**, registre apenas referências validadas para contraste 370 e equivalentes nos dois modos de injetora. Use as chaves exatas dos exames e cadastre uma versão completa por equipamento e vigência. A data considera Brasília e pode retroagir até 59 dias. Confira a prévia e os limites. Não use regras que dependam de parâmetros ausentes. Uma nova vigência substitui a referência completa daquele equipamento. Para atualizar o protocolo clínico, use **Gerenciar protocolo → Adicionar versão**, revise as diferenças e ative o rascunho aprovado.
+
+Em **Comparativo**, a referência aplicável é a última vigente no evento, com prioridade da faixa específica sobre a geral. Para cada par válido, a diferença é a referência menos o volume calculado. O percentual global divide a soma das diferenças pela soma das referências válidas. A economia é estimada. Ausências e revisões ficam fora do cálculo. Meses já arquivados sem coleta não têm comparação retroativa.
 
 ## 4. Banco de dados e regras
 

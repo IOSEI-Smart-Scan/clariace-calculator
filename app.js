@@ -1,5 +1,5 @@
 import { createClient } from './assets/supabase-client.js';
-import { readWorkbook } from './assets/xlsx-reader.js';
+import { readWorkbook, downloadReport } from './assets/xlsx-reader.js?v=reports-1';
 
 const SUPABASE_URL = 'https://awnslocbcqolikzmaixz.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_uPqrlhFsvMXUE0QWDW432g_J4LBF9LM';
@@ -59,7 +59,6 @@ const operatorsPrevious = $('#operators-previous');
 const operatorsNext = $('#operators-next');
 const showCurrentOperators = $('#show-current-operators');
 const showRemovedOperators = $('#show-removed-operators');
-const archiveBody = $('#archive-body');
 const institutionDialog = $('#institution-dialog');
 const protocolManageDialog = $('#protocol-manage-dialog');
 const protocolManageList = $('#protocol-manage-list');
@@ -79,10 +78,13 @@ const displayName = name => ({
 let currentSession = null;
 let currentProfile = null;
 let sessionRevision = 0;
+let isUnitManager = false;
+let managedUnitsCache = [];
 let passwordRecoveryMode = false;
 let passwordRecoveryComplete = false;
 let institutionsCache = [];
 let operatorsCache = [];
+let managerAssignmentsCache = [];
 let operatorsPage = 1;
 let operatorsView = 'current';
 let institutionsPage = 1;
@@ -251,7 +253,7 @@ $('#signup-form').addEventListener('submit', async event => {
   const institution = $('#signup-institution').value.trim();
   const email = $('#signup-email').value.trim();
   const password = $('#signup-password').value;
-  if (!name || !institution || !email || password.length < 12) {
+  if (!name || !email || password.length < 12) {
     setStatus(authStatus, 'Preencha os campos e use uma senha com pelo menos 12 caracteres.', 'error');
     return;
   }
@@ -289,6 +291,18 @@ function showOnly(screen) {
 
 async function applySession(session) {
   const revision = ++sessionRevision;
+  if (currentSession?.user?.id !== session?.user?.id) {
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    protocolRulesCache.clear();
+    $('#baseline-list').replaceChildren();
+    reportUnit.replaceChildren();
+    $('#report-heading').textContent = '';
+    $('#report-note').textContent = '';
+  }
+  ++unitReportRevision;
+  reportRows = [];
+  $('#report-table tbody').replaceChildren();
+  $('#report-overview').replaceChildren();
   currentSession = session;
   currentProfile = null;
   $('#pending-kicker').textContent = 'ACESSO EM ANÁLISE';
@@ -297,12 +311,16 @@ async function applySession(session) {
   signOutButton.hidden = !session;
   sessionName.hidden = !session;
   if (!session) {
+    $('.header-label').textContent = 'Plataforma clínica';
     passwordRecoveryMode = false;
     passwordRecoveryComplete = false;
     operatorProtocols = [];
     selectedOperatorProtocol = null;
     protocolRequiresChannelSelection = false;
     protocolLoadState = 'idle';
+    isUnitManager = false;
+    managedUnitsCache = [];
+    managerAssignmentsCache = [];
     showOnly('auth');
     sessionName.textContent = '';
     setStatus(authStatus, '');
@@ -336,6 +354,7 @@ async function applySession(session) {
     return;
   }
 
+  profile.role = String(profile.role || '').trim().toLowerCase();
   currentProfile = profile;
   sessionName.textContent = profile.display_name || profile.email;
   if (profile.removed_at) {
@@ -344,7 +363,21 @@ async function applySession(session) {
     $('#pending-details').textContent = 'Seu acesso à plataforma foi removido. Se precisar de acesso novamente, entre em contato com a equipe ClariACE.';
     return;
   }
-  if (!profile.is_active || !profile.institution_id && profile.role !== 'admin') {
+  isUnitManager = false;
+  managedUnitsCache = [];
+  if (profile.role === 'operator') {
+    const assigned = await supabase.rpc('manager_my_institutions');
+    if (revision !== sessionRevision) return;
+    if (assigned.error || !Array.isArray(assigned.data)) {
+      showOnly('pending');
+      $('#pending-title').textContent = 'Acesso indisponível';
+      $('#pending-details').textContent = 'Não foi possível consultar as permissões. Atualize a página.';
+      return;
+    }
+    managedUnitsCache = assigned.data;
+    isUnitManager = assigned.data.length > 0;
+  }
+  if ((!profile.is_active || !profile.institution_id) && !isUnitManager && profile.role !== 'admin') {
     showOnly('pending');
     if (profile.institution_id) {
       $('#pending-title').textContent = 'Acesso suspenso';
@@ -365,10 +398,12 @@ async function applySession(session) {
   }
 
   const isAdmin = profile.role === 'admin';
-  if (!isAdmin) {
+  let operatorCanCalculate = false;
+  if (!isAdmin && profile.is_active) {
     const optionsLoaded = await loadOperatorProtocolContext();
     if (revision !== sessionRevision) return;
-    if (!optionsLoaded) {
+    operatorCanCalculate = optionsLoaded;
+    if (!optionsLoaded && !isUnitManager) {
       showOnly('pending');
       const states = {
         error: ['Não foi possível carregar o protocolo', 'Atualize a página. Se o problema continuar, peça ao administrador da plataforma ClariACE para verificar a conexão e a configuração do protocolo.'],
@@ -387,16 +422,21 @@ async function applySession(session) {
     }
   }
 
+  setupNavigation(isAdmin, operatorCanCalculate);
   showOnly('app');
-  $('#app-tabs').hidden = !isAdmin;
-  $('#show-calculator').hidden = isAdmin;
-  $('#show-dashboard').hidden = !isAdmin;
   if (isAdmin) {
-    await loadAdminPanel();
-    showDashboard();
-    await refreshDashboard();
-  } else {
-    showCalculator();
+    let adminDataLoaded = false;
+    try {
+      adminDataLoaded = await loadAdminPanel();
+    } catch (error) {
+      console.error('Falha ao inicializar os dados administrativos do ClariACE.', error);
+    }
+    if (revision !== sessionRevision) return;
+    if (['overview', 'records'].includes(currentView)) await refreshDashboard();
+    if (!adminDataLoaded) {
+      setStatus($('#dashboard-status'), 'Não foi possível carregar instituições e operadores. Atualize a página e tente novamente.', 'error');
+    }
+  } else if (operatorCanCalculate) {
     await loadPersonalHistory();
   }
 }
@@ -413,25 +453,123 @@ supabase.auth.onAuthStateChange((event, session) => {
   queueMicrotask(() => { void applySession(session); });
 });
 
-function showCalculator() {
-  calculatorScreen.hidden = false;
-  dashboardScreen.hidden = true;
-  $('#show-calculator').classList.add('is-active');
-  $('#show-dashboard').classList.remove('is-active');
+const reportKinds = ['usage','comparison','monthly'];
+const sections = {
+  usage: ['Uso por operador', 'Acompanhe a atividade da equipe, inclusive quem ainda não usou a calculadora.', 'M4 20V10h3v10z M11 20V4h3v16z M18 20V8h3v12z'],
+  comparison: ['Comparativo', 'Compare volumes calculados com o protocolo anterior ao ClariACE.', 'M3 7h17l-4-4M21 17H4l4 4'],
+  monthly: ['Arquivo mensal', 'Totais agregados após 60 dias. Meses em processamento podem estar incompletos.', 'M3 4h18v5H3z M5 9v11h14V9m-10 4h6'],
+  calculator: ['Calculadora', 'Calcule o volume de contraste pelo protocolo da unidade.', 'M5 2h14v20H5z M8 6h8v3H8z M9 13h1m4 0h1m-6 4h1m4 0h1'],
+  personal: ['Meus cálculos', 'Seus 20 cálculos mais recentes nos últimos 60 dias.', 'M3 12a9 9 0 1 0 3-6L3 9m0-6v6h6m3-2v5l3 2'],
+  overview: ['Visão geral', 'Acompanhe o uso da calculadora no período selecionado.', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
+  records: ['Histórico', 'Consulte os cálculos dos últimos 7 ou 30 dias.', 'M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h4'],
+  units: ['Instituições', 'Gerencie as unidades e as versões dos protocolos.', 'M4 21V3h12v18M2 21h20m-6-11h4v11M8 7h4m-2-2v4m-2 4h4m-4 4h4'],
+  operators: ['Operadores', 'Confira solicitações, vínculos e permissões de acesso.', 'M15 21v-2a6 6 0 0 0-12 0v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
+  managers: ['Gestores', 'Cadastre gestores e defina a unidade dos relatórios.', 'M4 21v-3q0-6 8-6t8 6v3 M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8'],
+  admins: ['Administradores', 'Controle o acesso global à plataforma ClariACE.', 'M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6']
+};
+let currentView;
+const nav = $('#app-tabs');
+const menu = $('#menu-toggle');
+function toggleMenu(open) {
+  menu.setAttribute('aria-expanded', String(open));
+  nav.classList.toggle('open', open);
+}
+menu.onclick = () => {
+  toggleMenu(!nav.classList.contains('open'));
+  if (nav.classList.contains('open')) nav.querySelector('[aria-current]')?.focus();
+};
+document.addEventListener('click', event => {
+  if (!menu.contains(event.target) && !nav.contains(event.target)) toggleMenu(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && nav.classList.contains('open')) {
+    toggleMenu(false);
+    menu.focus();
+  }
+});
+function setupNavigation(admin, canCalculate) {
+  nav.replaceChildren();
+  for (const id of ['institution-list','operators-body','dashboard-history-body','personal-history-body']) {
+    $('#' + id).replaceChildren();
+  }
+  institutionsCache = [];
+  operatorsCache = [];
+  managerAssignmentsCache = [];
+  protocolVersionsCache = [];
+  institutionsFilter.replaceChildren();
+  operatorsFilter.replaceChildren();
+  document.querySelectorAll('.summary-grid strong,.summary-grid b').forEach(node => node.textContent = '—');
+  $('.ring').style.background = '#e1ecef';
+  $('#platform-admin-management').hidden = !admin;
+  $('#add-institution').hidden = !admin;
+
+  const role = admin ? 'Administração global' : isUnitManager ? 'Consulta da unidade' : 'Operador';
+  $('.header-label').textContent = role;
+  function group(label, keys) {
+    nav.append(element('span', 'nav-label', label));
+    for (const key of keys) {
+      const button = element('button', 'nav-link');
+      button.type = 'button';
+      button.dataset.view = key;
+      button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + sections[key][2] + '"/></svg>';
+      button.append(key === 'units' && !admin ? 'Protocolos' : sections[key][0]);
+      button.onclick = () => navigate(key);
+      nav.append(button);
+    }
+  }
+  if (canCalculate) group('Exames', ['calculator', 'personal']);
+  if (admin || isUnitManager) {
+    group('Relatórios', admin ? ['overview', 'records', ...reportKinds] : reportKinds);
+    if (admin) group('Gestão', ['units', 'operators', 'managers', 'admins']);
+  }
+  patientFilter.value = '';
+  $('#record-state').value = '';
+  updateReportUnits(admin ? [] : managedUnitsCache);
+  navigate(canCalculate ? 'calculator' : admin ? 'overview' : 'usage', false);
 }
 
-function showDashboard() {
-  if (currentProfile?.role !== 'admin') return;
-  calculatorScreen.hidden = true;
-  dashboardScreen.hidden = false;
-  $('#show-calculator').classList.remove('is-active');
-  $('#show-dashboard').classList.add('is-active');
-}
+function navigate(key, interactive = true) {
+  const selected = nav.querySelector('[data-view="' + key + '"]');
+  if (!selected) return;
+  currentView = key;
+  ++unitReportRevision;
+  if (key === 'managers') { setStatus($('#manager-status'),''); void loadManagers(); }
+  if (reportKinds.includes(key)) {
+    if (currentProfile?.role === 'admin' && !reportUnit.value && institutionsFilter.value) reportUnit.value = institutionsFilter.value;
+    void fetchUnitReport();
+  }
+  clearTimeout(searchTimer);
+  ++reportRevision;
+  toggleMenu(false);
+  nav.querySelectorAll('button').forEach(button => {
+    if (button === selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  appScreen.dataset.view = key;
+  $('#view-title').textContent = selected.textContent;
+  $('#view-description').textContent = sections[key][1];
+  calculatorScreen.hidden = !['calculator','personal'].includes(key);
+  $('.workspace').hidden = key !== 'calculator';
+  $('#my-records').hidden = key !== 'personal';
+  dashboardScreen.hidden = !calculatorScreen.hidden;
+  dashboardScreen.querySelectorAll('[data-views]').forEach(panel => {
+    panel.classList.toggle('off-view', !panel.dataset.views.split(' ').includes(key));
+  });
+  $('#all-history-title').textContent = key === 'overview' ? 'Últimos cálculos' : 'Cálculos registrados';
+  setStatus($('#dashboard-status'), '');
+  if (!interactive) return;
+  $('#view-title').focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  if (key === 'overview' || key === 'records') void refreshDashboard();
+  if (key === 'personal') void loadPersonalHistory();
 
-$('#show-calculator').addEventListener('click', showCalculator);
-$('#show-dashboard').addEventListener('click', () => {
-  showDashboard();
-  void refreshDashboard();
+}
+document.querySelectorAll('[data-outcome], .view-all').forEach(button => {
+  button.onclick = () => {
+    patientFilter.value = '';
+    $('#record-state').value = button.dataset.outcome || '';
+    navigate('records');
+  };
 });
 
 function optionsForCurrentParameters() {
@@ -757,7 +895,7 @@ calculatorForm.addEventListener('submit', async event => {
   }
   renderServerResult(data, Number(rawWeight));
   await loadPersonalHistory();
-  if (currentProfile.role === 'admin' && !dashboardScreen.hidden) await refreshDashboard();
+  if ((currentProfile.role === 'admin' || isUnitManager) && !dashboardScreen.hidden) await refreshDashboard();
 });
 
 function appendHistoryRow(tbody, record, columns, mode = 'personal') {
@@ -765,13 +903,13 @@ function appendHistoryRow(tbody, record, columns, mode = 'personal') {
   const add = text => row.append(element('td', '', text ?? '—'));
   add(formattedDate(record.occurred_at));
   add(displayPatientId(record.patient_id));
-  if (mode === 'admin') {
+  if (mode === 'admin' || mode === 'manager') {
     add(record.institution?.name || '—');
     add(record.operator?.display_name || record.operator?.email || '—');
   }
   add(displayName(record.exam));
-  if (mode === 'admin') add(String(record.concentration));
-  if (mode === 'admin') add(record.weight_kg === null ? '—' : `${fmt(record.weight_kg)} kg`);
+  if (mode === 'admin' || mode === 'manager') add(String(record.concentration));
+  if (mode === 'admin' || mode === 'manager') add(record.weight_kg === null ? '—' : `${fmt(record.weight_kg)} kg`);
   add(record.volume_ml === null ? '—' : `${fmt(record.volume_ml)} mL`);
   const status = element('span', `status-badge ${outcomeClass(record.outcome)}`, outcomeLabel(record.outcome));
   const statusCell = element('td');
@@ -782,6 +920,7 @@ function appendHistoryRow(tbody, record, columns, mode = 'personal') {
 
 async function loadPersonalHistory() {
   if (!currentSession || !currentProfile) return;
+  const historySession = sessionRevision;
   const since = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from('calculation_events')
@@ -790,6 +929,7 @@ async function loadPersonalHistory() {
     .gte('occurred_at', since)
     .order('occurred_at', { ascending: false })
     .limit(20);
+  if (historySession !== sessionRevision) return;
   if (error) {
     replaceWithMessage(personalHistoryBody, 5, 'Não foi possível carregar o histórico recente.');
     return;
@@ -803,25 +943,39 @@ async function loadPersonalHistory() {
 }
 
 async function populateAdminData() {
-  const [institutionResponse, operatorResponse, protocolResponse] = await Promise.all([
-    supabase.from('institutions').select('id,name,archived_at').order('name'),
+  if (currentProfile?.role !== 'admin') return false;
+  const requestSession = sessionRevision;
+  const institutionRequest = supabase.from('institutions').select('id,name,archived_at').order('name');
+  const managerRequest = supabase.rpc('admin_list_institution_managers');
+  const [institutionResponse, operatorResponse, protocolResponse, managerResponse] = await Promise.all([
+    institutionRequest,
     supabase.from('profiles').select('user_id,email,display_name,role,institution_id,is_active,requested_institution,removed_at').eq('role', 'operator').order('created_at', { ascending: false }),
-    supabase.rpc('admin_list_institution_protocols')
+    supabase.rpc('admin_list_institution_protocols'),
+    managerRequest
   ]);
-  if (institutionResponse.error || operatorResponse.error || protocolResponse.error) {
+  if (requestSession !== sessionRevision) return false;
+  if (institutionResponse.error || operatorResponse.error || protocolResponse.error || managerResponse.error) {
     setStatus($('#dashboard-status'), 'Não foi possível carregar as instituições e operadores.', 'error');
     return false;
   }
   institutionsCache = institutionResponse.data;
+  updateReportUnits(institutionsCache);
+  updateManagerUnits();
   operatorsCache = operatorResponse.data;
+  managerAssignmentsCache = managerResponse.data || [];
+
   protocolVersionsCache = protocolResponse.data || [];
   const institutionValue = institutionsFilter.value;
-  institutionsFilter.replaceChildren(new Option('Todas as instituições', ''));
+  institutionsFilter.replaceChildren();
+  institutionsFilter.add(new Option('Todas as instituições', ''));
   institutionsCache.forEach(institution => {
     const label = institution.archived_at ? `${institution.name} (arquivada)` : institution.name;
     institutionsFilter.add(new Option(label, institution.id));
   });
-  institutionsFilter.value = institutionValue;
+  const validPreviousUnit = institutionsCache.some(institution => institution.id === institutionValue);
+  institutionsFilter.value = validPreviousUnit ? institutionValue : '';
+  $('#institution-state-filters').hidden = false;
+
   updateOperatorFilter();
   renderInstitutionManagement();
   renderOperatorManagement();
@@ -831,13 +985,23 @@ async function populateAdminData() {
 function updateOperatorFilter() {
   const selectedInstitution = institutionsFilter.value;
   const previous = operatorsFilter.value;
-  const eligible = operatorsCache.filter(operator => !selectedInstitution || operator.institution_id === selectedInstitution);
+  const eligible = operatorsCache.filter(operator => operatorMatchesInstitution(operator, selectedInstitution));
   operatorsFilter.replaceChildren(new Option('Todos os operadores', ''));
   eligible.forEach(operator => {
     const label = `${operator.display_name || operator.email}${operator.removed_at ? ' (removido)' : ''}`;
     operatorsFilter.add(new Option(label, operator.user_id));
   });
   operatorsFilter.value = eligible.some(operator => operator.user_id === previous) ? previous : '';
+}
+
+function operatorMatchesInstitution(operator, institutionId) {
+  if (!institutionId) return true;
+  if (operator.institution_id === institutionId) return true;
+  if (operator.institution_id) return false;
+  const institution = institutionsCache.find(item => item.id === institutionId);
+  const requested = String(operator.requested_institution || '').trim().toLocaleLowerCase();
+  const institutionName = String(institution?.name || '').trim().toLocaleLowerCase();
+  return Boolean(institutionName && requested === institutionName);
 }
 
 function updateInstitutionViewButtons() {
@@ -860,7 +1024,7 @@ function renderInstitutionManagement() {
   institutionList.replaceChildren();
   institutionSearchCount.textContent = queryText
     ? `${items.length} ${items.length === 1 ? 'unidade encontrada' : 'unidades encontradas'}`
-    : `${items.length} ${archivedView ? 'unidades arquivadas' : 'unidades ativas'}`;
+    : `${items.length} ${items.length === 1 ? (archivedView ? 'unidade arquivada' : 'unidade ativa') : (archivedView ? 'unidades arquivadas' : 'unidades ativas')}`;
 
   if (!items.length) {
     const message = queryText
@@ -907,15 +1071,23 @@ function renderInstitutionManagement() {
       element('p', 'institution-state-copy', archivedView ? 'Arquivada; mantida para preservar o histórico.' : 'Disponível para novos vínculos.'),
       element('p', 'institution-protocol-summary', protocolSummary)
     );
-    const state = element('span', `institution-state ${archivedView ? 'is-archived' : 'is-active'}`, archivedView ? 'Arquivada' : 'Ativa');
-    const action = element('button', archivedView ? 'small-button institution-action' : 'danger-button institution-action', archivedView ? 'Restaurar' : 'Excluir');
-    action.type = 'button';
-    action.addEventListener('click', () => { void changeInstitutionState(institution, archivedView, action); });
     const actions = element('div', 'institution-card-actions');
     const manage = element('button', 'small-button institution-manage-protocol', versions.length ? 'Gerenciar protocolo' : 'Configurar protocolo');
     manage.type = 'button';
     manage.addEventListener('click', () => { void openProtocolManager(institution); });
-    actions.append(manage, action);
+    actions.append(manage);
+    if (currentProfile.role === 'admin' && !archivedView) {
+      const baselineButton = element('button', 'small-button institution-manage-protocol', 'Protocolo anterior');
+      baselineButton.onclick = () => openInstitutionProtocolDialog(institution, true);
+      actions.append(baselineButton);
+    }
+    const state = element('span', `institution-state ${archivedView ? 'is-archived' : 'is-active'}`, archivedView ? 'Arquivada' : 'Ativa');
+    if (currentProfile?.role === 'admin') {
+      const action = element('button', archivedView ? 'small-button institution-action' : 'danger-button institution-action', archivedView ? 'Restaurar' : 'Excluir');
+      action.type = 'button';
+      action.addEventListener('click', () => { void changeInstitutionState(institution, archivedView, action); });
+      actions.append(action);
+    }
     card.append(identity, state, actions);
     institutionList.append(card);
   });
@@ -970,6 +1142,7 @@ function getOperatorItemsForView() {
   const query = normalizeText(operatorSearch.value);
   return operatorsCache.filter(operator => {
     if (Boolean(operator.removed_at) !== removedView) return false;
+
     if (!query) return true;
     const linkedInstitution = institutionsCache.find(institution => institution.id === operator.institution_id);
     return [operator.display_name, operator.email, operator.requested_institution, linkedInstitution?.name]
@@ -984,7 +1157,7 @@ function renderOperatorManagement() {
   const items = getOperatorItemsForView();
   operatorSearchCount.textContent = queryText
     ? `${items.length} ${items.length === 1 ? 'operador encontrado' : 'operadores encontrados'}`
-    : `${items.length} ${removedView ? 'operadores removidos' : 'operadores'}`;
+    : `${items.length} ${items.length === 1 ? (removedView ? 'operador removido' : 'operador') : (removedView ? 'operadores removidos' : 'operadores')}`;
   if (!items.length) {
     const emptyMessage = queryText
       ? `Nenhum operador encontrado para “${queryText}”.`
@@ -1015,6 +1188,7 @@ function renderOperatorManagement() {
   const start = (operatorsPage - 1) * OPERATORS_PAGE_SIZE;
   const visibleOperators = items.slice(start, start + OPERATORS_PAGE_SIZE);
 
+
   visibleOperators.forEach((operator, index) => {
     const card = element('article', 'operator-item');
     const heading = element('div', 'operator-card-head');
@@ -1022,7 +1196,7 @@ function renderOperatorManagement() {
     const name = operator.display_name || 'Operador';
     identity.append(element('h3', 'operator-name', name), element('p', 'operator-email', operator.email || '—'));
     const state = operator.removed_at ? 'is-removed' : operator.is_active ? 'is-active' : 'is-pending';
-    const stateLabel = operator.removed_at ? 'Acesso removido' : operator.is_active ? 'Acesso liberado' : 'Pendente';
+    const stateLabel = operator.removed_at ? 'Acesso removido' : operator.is_active ? 'Técnico' : 'Sem acesso';
     heading.append(identity, element('span', `operator-state ${state}`, stateLabel));
 
     const details = element('div', 'operator-details');
@@ -1063,7 +1237,7 @@ function renderOperatorManagement() {
       active.type = 'checkbox';
       active.checked = Boolean(operator.is_active);
       active.disabled = Boolean(linkedInstitution?.archived_at);
-      activeLabel.append(active, document.createTextNode('Liberar acesso'));
+      activeLabel.append(active, document.createTextNode('Liberar calculadora'));
       select.addEventListener('change', () => {
         const selectedInstitution = institutionsCache.find(item => item.id === select.value);
         active.disabled = Boolean(selectedInstitution?.archived_at);
@@ -1080,7 +1254,7 @@ function renderOperatorManagement() {
           select.focus();
           return;
         }
-        save.disabled = true;
+save.disabled = true;
         const { error } = await supabase.from('profiles').update({ institution_id: select.value || null, is_active: active.checked }).eq('user_id', operator.user_id).select('user_id').single();
         save.disabled = false;
         if (error) setStatus($('#dashboard-status'), 'Não foi possível atualizar o operador. Confira se a instituição está ativa.', 'error');
@@ -1095,7 +1269,9 @@ function renderOperatorManagement() {
       remove.type = 'button';
       remove.addEventListener('click', () => { void changeOperatorRemoval(operator, true, remove); });
       actionButtons.append(save, remove);
-      actions.append(activeLabel, actionButtons);
+      actions.append(activeLabel);
+
+      actions.append(actionButtons);
       card.append(heading, details, actions);
     }
 
@@ -1127,9 +1303,9 @@ async function changeOperatorRemoval(operator, removing, button) {
 
   button.disabled = true;
   const { error } = await supabase.rpc('admin_set_operator_removed', {
-    p_operator_id: operator.user_id,
-    p_removed: removing
-  });
+        p_operator_id: operator.user_id,
+        p_removed: removing
+      });
   button.disabled = false;
 
   if (error) {
@@ -1141,7 +1317,7 @@ async function changeOperatorRemoval(operator, removing, button) {
     operatorsView = 'current';
     operatorsPage = 1;
     updateOperatorViewButtons();
-    setStatus($('#dashboard-status'), 'Operador restaurado. Revise a instituição e libere o acesso quando apropriado.', 'success');
+    setStatus($('#dashboard-status'), 'Operador restaurado. O acesso permanece suspenso até você liberá-lo.', 'success');
   } else {
     setStatus($('#dashboard-status'), 'Operador removido. O histórico de cálculos foi preservado.', 'success');
   }
@@ -1369,8 +1545,23 @@ function resetInstitutionProtocolForm(institution = null) {
   if (institution) $('#protocol-channels').focus();
 }
 
-function openInstitutionProtocolDialog(institution = null) {
+let editingBaseline = false;
+function openInstitutionProtocolDialog(institution = null, baseline = false) {
+  editingBaseline = baseline;
+  $('#baseline-fields').hidden = !baseline;
+  $('#manual-flow').closest('.field').hidden = baseline;
+  $('.jelco-fields').hidden = baseline;
+  $('#manual-notes').closest('.field').hidden = baseline;
+  $('#baseline-date').required = baseline;
+  $('#save-institution-protocol').textContent = baseline ? 'Confirmar referência' : 'Confirmar e salvar rascunho';
   resetInstitutionProtocolForm(institution);
+  if (baseline) {
+    $('#protocol-version-label').value = '';
+    $('#institution-dialog-title').textContent = 'Protocolo anterior · ' + institution.name;
+    $('#institution-dialog-description').textContent = 'Referência para economia estimada. Não altera o cálculo clínico. Uma nova versão substitui todas as regras anteriores desse equipamento a partir da data escolhida.';
+    $('#baseline-date').value = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});
+    void loadBaselines(institution.id);
+  }
   institutionDialog.showModal();
   if (!institution) $('#institution-name').focus();
 }
@@ -1743,7 +1934,7 @@ $('#protocol-header-row').addEventListener('change', event => {
 });
 $('#protocol-default-unit').addEventListener('change', updateImportedProtocolPreview);
 $('#protocol-channels').addEventListener('change', () => {
-  if (protocolTargetInstitution) $('#protocol-version-label').value = getSuggestedVersion(protocolTargetInstitution.id, $('#protocol-channels').value);
+  if (protocolTargetInstitution && !editingBaseline) $('#protocol-version-label').value = getSuggestedVersion(protocolTargetInstitution.id, $('#protocol-channels').value);
 });
 $('#close-institution-dialog').addEventListener('click', () => institutionDialog.close());
 $('#cancel-institution-dialog').addEventListener('click', () => institutionDialog.close());
@@ -1792,6 +1983,18 @@ $('#institution-protocol-form').addEventListener('submit', async event => {
     return;
   }
 
+  if (editingBaseline) {
+    const date = $('#baseline-date').value;
+    if (!date || !confirm('Confirma a referência validada de ' + name + ', ' + channelsValue + ' canais, versão ' + versionLabel + ', com ' + rules.length + ' regras a partir de ' + date + '? Confira se os exames correspondem exatamente aos do protocolo atual.')) return;
+    const save = $('#save-institution-protocol');
+    save.disabled = true;
+    const {error} = await supabase.rpc('clari_baseline',{p_unit:protocolTargetInstitution.id,p_channels:channelsValue,p_label:versionLabel,p_date:date,p_rules:rules});
+    save.disabled = false;
+    if (error) return setStatus($('#institution-protocol-status'), 'Confira os volumes, o nome da versão e a vigência. Use uma versão e data inéditas para esses canais, nos últimos 60 dias ou futura.', 'error');
+    institutionDialog.close();
+    setStatus($('#institution-status'), 'Referência registrada para ' + name + '. Confira a cobertura em Comparativo.', 'success');
+    return;
+  }
   const saveButton = $('#save-institution-protocol');
   saveButton.disabled = true;
   setStatus($('#institution-protocol-status'), 'Salvando instituição e protocolo como rascunho…');
@@ -1827,33 +2030,8 @@ $('#institution-protocol-form').addEventListener('submit', async event => {
   }
 });
 
-async function loadArchivedMetrics() {
-  const { data, error } = await supabase
-    .from('institution_monthly_metrics')
-    .select('month_start,calculation_count,successful_count,review_count,volume_total_ml,institution:institutions(name)')
-    .order('month_start', { ascending: false })
-    .limit(120);
-  if (error) {
-    replaceWithMessage(archiveBody, 6, 'Não foi possível carregar os totais mensais.');
-    return;
-  }
-  archiveBody.replaceChildren();
-  if (!data.length) {
-    replaceWithMessage(archiveBody, 6, 'Os totais serão arquivados após 60 dias.');
-    return;
-  }
-  data.forEach(month => {
-    const row = element('tr');
-    const monthLabel = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month.month_start}T00:00:00Z`));
-    [monthLabel, month.institution?.name || '—', String(month.calculation_count), String(month.successful_count), String(month.review_count), `${fmt(month.volume_total_ml)} mL`]
-      .forEach(value => row.append(element('td', '', value)));
-    archiveBody.append(row);
-  });
-}
-
 async function loadAdminPanel() {
-  await populateAdminData();
-  await loadArchivedMetrics();
+  return populateAdminData();
 }
 
 async function openProtocolManager(institution) {
@@ -1899,6 +2077,57 @@ function renderProtocolManagement() {
     review.setAttribute('aria-expanded', String(expandedProtocolVersionId === protocol.id));
     review.addEventListener('click', () => { void toggleProtocolRules(protocol.id); });
     actions.append(review);
+    if (!managedInstitution.archived_at && currentProfile?.role === 'admin') {
+      const edit = element('button','small-button edit-protocol','Editar protocolo');
+      edit.type = 'button';
+      edit.onclick = () => openProtocolEditor(protocol, edit);
+      actions.append(edit);
+    }
+    const active = versions.find(v => v.channels === protocol.channels && v.concentration === protocol.concentration && v.status === 'active');
+    if (active && active.id !== protocol.id) {
+      const compare = element('button','small-button','Comparar com versão ativa');
+      compare.type = 'button';
+      const diff = element('div','protocol-table-wrap');
+      compare.onclick = async () => {
+        if (diff.childElementCount) {
+          diff.replaceChildren();
+          compare.textContent = 'Comparar com versão ativa';
+          return;
+        }
+        compare.disabled = true;
+        const [before,after] = await Promise.all([active,protocol].map(v =>
+          supabase.rpc('admin_list_protocol_rules',{p_protocol_version_id:v.id})));
+        compare.disabled = false;
+        if (![before,after].every(r=>!r.error && Array.isArray(r.data))) {
+          setStatus($('#protocol-manage-status'),'Não foi possível comparar as versões.','error');
+          return;
+        }
+        const index = rules => new Map(rules.map(r=>[JSON.stringify([r.exam_key,r.weight_band]),r]));
+        const a=index(before.data), b=index(after.data);
+        const describe = rule => rule ? [
+          fmt(rule.table_amount) + (rule.is_per_kg ? ' mL/kg' : ' mL'),
+          'Fluxo ' + (rule.flow_ml_s == null ? '—' : fmt(rule.flow_ml_s)+' mL/s'),
+          'Jelco (mL/s) ' + formatRuleJelco(rule),
+          'Limite ' + (rule.limit_ml == null ? '—' : fmt(rule.limit_ml)+' mL'),
+          ...(rule.notes || [])
+        ].join(' · ') : 'Sem regra';
+        const table=element('table','protocol-table');
+        const heading=table.createTHead().insertRow();
+        ['Exame e faixa','Em uso · '+active.version_label,'Selecionada · '+protocol.version_label].forEach(t=>heading.append(element('th','',t)));
+        const body=table.createTBody();
+        for (const key of new Set([...a.keys(),...b.keys()])) {
+          const previous=describe(a.get(key)), next=describe(b.get(key));
+          if (previous===next) continue;
+          const [examKey,band]=JSON.parse(key);
+          const row=body.insertRow();
+          [displayName(examKey)+' · '+formatBand(band),previous,next].forEach(t=>row.insertCell().textContent=t);
+        }
+        diff.append(body.rows.length ? table : element('p','','Sem diferenças nos parâmetros das regras.'));
+        compare.textContent = 'Ocultar comparação';
+      };
+      actions.append(compare);
+      card.append(diff);
+    }
     if (protocol.status === 'draft') {
       const activate = element('button', 'primary protocol-activate', 'Ativar protocolo');
       activate.type = 'button';
@@ -1906,7 +2135,7 @@ function renderProtocolManagement() {
       activate.addEventListener('click', () => { void activateProtocol(protocol, activate); });
       actions.append(activate);
     }
-    card.append(header, detail, actions);
+    card.prepend(header, detail, actions);
     if (expandedProtocolVersionId === protocol.id) {
       const rulesPanel = element('div', 'protocol-rules-panel');
       const rules = protocolRulesCache.get(protocol.id);
@@ -1995,12 +2224,53 @@ function dashboardRange() {
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
-async function refreshDashboard() {
-  if (currentProfile?.role !== 'admin') return;
-  const { start, end } = dashboardRange();
+let reportRevision = 0;
+let reportRange;
+const recordsSize = 10;
+let recordsPage = 1;
+let searchTimer;
+const previousRecords = $('#records-prev');
+const nextRecords = $('#records-next');
+
+function renderReportRow(record) {
+  const row = element('tr');
+  const cells = [
+    formattedDate(record.occurred_at).split(', '),
+    [displayPatientId(record.patient_id)],
+    [record.institution?.name, record.operator?.display_name || record.operator?.email],
+    [displayName(record.exam), 'Contraste ' + record.concentration],
+    [record.weight_kg == null ? '—' : fmt(record.weight_kg) + ' kg'],
+    [record.volume_ml == null ? '—' : fmt(record.volume_ml) + ' mL'],
+    [record.outcome === 'limit_exceeded' ? 'Limite excedido' : record.outcome === 'not_defined' ? 'Sem regra aplicável' : outcomeLabel(record.outcome)]
+  ];
+  cells.forEach(([value, detail], i) => {
+    const cell = element('td');
+    cell.dataset.label = dashboardHistoryBody.closest('table').tHead.rows[0].cells[i].textContent;
+    cell.append(element('span', i === 6 ? 'status-badge ' + outcomeClass(record.outcome) : '', value || '—'));
+    if (detail) cell.append(element('small', '', detail));
+    row.append(cell);
+  });
+  dashboardHistoryBody.append(row);
+}
+
+async function refreshDashboard(page = 1, keepRange = false) {
+  clearTimeout(searchTimer);
+  if (!['overview','records'].includes(currentView)) return;
+  const revision = ++reportRevision;
+  const session = sessionRevision;
+  const isAdmin = currentProfile?.role === 'admin';
+  if (!isAdmin) return;
+  if (!keepRange || !reportRange) reportRange = dashboardRange();
+  const { start, end } = reportRange;
+  const overview = currentView === 'overview';
+  const offset = (page - 1) * recordsSize;
+  previousRecords.disabled = nextRecords.disabled = true;
+  $('#records-page').textContent = '';
+  $('#record-count').textContent = 'Carregando…';
+  replaceWithMessage(dashboardHistoryBody, 7, 'Carregando cálculos…');
   const institutionId = institutionsFilter.value || null;
   const operatorId = operatorsFilter.value || null;
-  const patientSearch = patientFilter.value.trim();
+  const patientSearch = overview ? '' : patientFilter.value.trim();
   setStatus($('#dashboard-status'), 'Atualizando painel…');
 
   const [summaryResponse, historyResponse] = await Promise.all([
@@ -2012,11 +2282,15 @@ async function refreshDashboard() {
     }),
     (async () => {
       let query = supabase.from('calculation_events')
-        .select('id,occurred_at,patient_id,exam,concentration,weight_kg,volume_ml,outcome,operator:profiles!calculation_events_operator_id_fkey(display_name,email),institution:institutions!calculation_events_institution_id_fkey(name)')
+        .select('id,occurred_at,patient_id,exam,concentration,weight_kg,volume_ml,outcome,operator:profiles!calculation_events_operator_id_fkey(display_name,email),institution:institutions!calculation_events_institution_id_fkey(name)', { count: 'exact' })
         .gte('occurred_at', start)
         .lt('occurred_at', end)
         .order('occurred_at', { ascending: false })
-        .limit(500);
+        .order('id', { ascending: false })
+        .range(offset, overview ? 4 : offset + recordsSize - 1);
+      const state = overview ? '' : $('#record-state').value;
+      if (state === 'review') query = query.neq('outcome', 'success');
+      else if (state) query = query.eq('outcome', state);
       if (institutionId) query = query.eq('institution_id', institutionId);
       if (operatorId) query = query.eq('operator_id', operatorId);
       if (patientSearch) query = query.eq('patient_id', patientSearch);
@@ -2024,7 +2298,12 @@ async function refreshDashboard() {
     })()
   ]);
 
-  if (summaryResponse.error || historyResponse.error) {
+  if (revision !== reportRevision || session !== sessionRevision) return;
+  if (summaryResponse.error || historyResponse.error || historyResponse.count == null) {
+    $('#record-count').textContent = '';
+    replaceWithMessage(dashboardHistoryBody, 7, 'Dados indisponíveis. Tente atualizar o painel.');
+    document.querySelectorAll('.summary-grid strong, .summary-grid b').forEach(node => node.textContent = '—');
+    $('.ring').style.background = '#e1ecef';
     setStatus($('#dashboard-status'), 'Não foi possível atualizar o painel. Confira seu acesso e tente novamente.', 'error');
     return;
   }
@@ -2033,17 +2312,45 @@ async function refreshDashboard() {
   $('#metric-volume').textContent = `${fmt(summary.volume_total_ml ?? 0)} mL`;
   $('#metric-success').textContent = String(summary.successful_count ?? 0);
   $('#metric-review').textContent = String(summary.review_count ?? 0);
+  const percent = summary.calculation_count ? 100 * summary.successful_count / summary.calculation_count : 0;
+  $('#ratio').textContent = summary.calculation_count ? Math.round(percent) + '%' : '—';
+  $('.ring').style.background = summary.calculation_count ? 'conic-gradient(#00889b ' + percent + '%, #efb453 0)' : '#e1ecef';
+  $('#summary-period').textContent = $('#period-filter').selectedOptions[0].textContent;
+  const total = historyResponse.count;
+  const pages = Math.max(1, Math.ceil(total / recordsSize));
+  if (page > pages) return refreshDashboard(pages, true);
+  recordsPage = page;
   dashboardHistoryBody.replaceChildren();
-  if (!historyResponse.data.length) replaceWithMessage(dashboardHistoryBody, 9, 'Nenhum cálculo encontrado para estes filtros.');
-  else historyResponse.data.forEach(record => appendHistoryRow(dashboardHistoryBody, record, 9, 'admin'));
-  const suffix = historyResponse.data.length === 500 ? ' Exibindo os 500 registros mais recentes; as métricas consideram o período completo.' : '';
-  setStatus($('#dashboard-status'), `Painel atualizado.${suffix}`, 'success');
+  if (!total) replaceWithMessage(dashboardHistoryBody, 7, 'Nenhum cálculo encontrado. Confira o ID e os filtros.');
+  historyResponse.data.forEach(renderReportRow);
+  $('#record-count').textContent = total ? (offset + 1) + '–' + (offset + historyResponse.data.length) + ' de ' + total : '0 registros';
+  $('#records-page').textContent = page + ' de ' + pages;
+  previousRecords.disabled = page <= 1;
+  nextRecords.disabled = page >= pages;
+  setStatus($('#dashboard-status'), '');
 }
+
+function turnRecordsPage(step) {
+  $('#all-history-title').focus({ preventScroll: true });
+  $('#all-history-title').scrollIntoView({ block: 'start' });
+  void refreshDashboard(recordsPage + step, true);
+}
+previousRecords.onclick = () => turnRecordsPage(-1);
+nextRecords.onclick = () => turnRecordsPage(1);
+$('#record-state').onchange = () => refreshDashboard(1, true);
+patientFilter.oninput = () => {
+  clearTimeout(searchTimer);
+  ++reportRevision;
+  previousRecords.disabled = nextRecords.disabled = true;
+  searchTimer = setTimeout(() => refreshDashboard(1, true), 350);
+};
 
 $('#refresh-dashboard').addEventListener('click', () => { void refreshDashboard(); });
 institutionsFilter.addEventListener('change', () => {
+  operatorsPage = 1;
   updateOperatorFilter();
-  void refreshDashboard();
+  renderOperatorManagement();
+  if (currentView !== 'operators') void refreshDashboard();
 });
 operatorsFilter.addEventListener('change', () => { void refreshDashboard(); });
 $('#period-filter').addEventListener('change', () => { void refreshDashboard(); });
@@ -2054,8 +2361,446 @@ patientFilter.addEventListener('keydown', event => {
   }
 });
 
+$('#platform-admin-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (currentProfile?.role !== 'admin') return;
+  const email = $('#platform-admin-email').value.trim().toLowerCase();
+  if (!email || !$('#platform-admin-email').checkValidity()) {
+    setStatus($('#platform-admin-status'), 'Informe um e-mail válido.', 'error');
+    $('#platform-admin-email').focus();
+    return;
+  }
+  if (!window.confirm(`Promover ${email} a administrador global do ClariACE? Essa conta terá acesso a todas as unidades e relatórios.`)) return;
+  const button = $('#promote-platform-admin');
+  button.disabled = true;
+  setStatus($('#platform-admin-status'), 'Validando a conta e aplicando a promoção…');
+  const { data, error } = await supabase.rpc('admin_promote_platform_admin', { p_email: email });
+  button.disabled = false;
+  if (error) {
+    const message = String(error.message || '').toLowerCase();
+    const help = message.includes('no profile')
+      ? 'Não encontramos um cadastro para esse e-mail. Peça à pessoa para criar e confirmar a conta primeiro.'
+      : message.includes('must be confirmed')
+        ? 'A conta ainda precisa confirmar o e-mail antes de receber acesso global.'
+        : 'Não foi possível promover a conta. Confirme o e-mail e tente novamente.';
+    setStatus($('#platform-admin-status'), help, 'error');
+    return;
+  }
+  const promotedEmail = Array.isArray(data) ? data[0]?.email : null;
+  setStatus($('#platform-admin-status'), `A conta ${promotedEmail || email} agora é administradora global. Ela deve entrar novamente para atualizar as permissões.`, 'success');
+  $('#platform-admin-email').value = '';
+  await populateAdminData();
+});
+
 supabase.auth.getSession().then(({ data, error }) => {
   if (error) setStatus(authStatus, 'Não foi possível restaurar sua sessão. Entre novamente.', 'error');
   void applySession(data?.session || null);
 });
 
+
+// Relatórios agregados. O servidor valida o vínculo em toda consulta e exportação.
+let unitReportRevision = 0;
+let reportRows = [];
+let reportPage = 0;
+const reportUnit = $('#report-unit');
+const reportDays = $('#report-days');
+const reportExport = $('#report-excel');
+const reportStatus = $('#report-status');
+const reportDate = value => new Date(value).toLocaleString('pt-BR', {timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
+const reportNumber = n => Math.round(n * 1000) / 1000;
+
+function updateReportUnits(units) {
+  const previous = reportUnit.value;
+  reportUnit.replaceChildren();
+  if (currentProfile?.role === 'admin') reportUnit.add(new Option('Selecione uma unidade',''));
+  units.forEach(unit => reportUnit.add(new Option(unit.name + (unit.archived_at ? ' (arquivada)' : ''),unit.id)));
+  if (units.some(unit => unit.id === previous)) reportUnit.value = previous;
+  reportUnit.disabled = currentProfile?.role !== 'admin';
+  if (currentProfile?.role === 'admin' && reportKinds.includes(currentView)) void fetchUnitReport();
+}
+
+function reportModel(kind, rows) {
+  const sum = field => reportNumber(rows.reduce((n,r) => n + Number(r[field] ?? 0), 0));
+  const events = sum('events');
+  const matched = sum('matched');
+  const previous = sum('previous_ml');
+  const delta = reportNumber(previous - sum('clari_ml'));
+  const savings = r => r.matched && r.previous_ml > 0 ?
+    [r.previous_ml,r.clari_ml,reportNumber(r.previous_ml-r.clari_ml),reportNumber(100*(r.previous_ml-r.clari_ml)/r.previous_ml)] :
+    [null,null,null,null];
+  const columns = ['Anterior (mL)','ClariACE (mL)','Diferença (mL)','Economia (%)'];
+  if (kind === 'usage') {
+    return {
+      title:'Uso por operador',note:'Cada cálculo registrado conta uma vez, incluindo repetições e revisões. Horários de Brasília.',
+      columns:['Operador','Cálculos','Dias de uso','Último uso','Para revisão','Volume (mL)'],
+      rows:rows.map(r => [r.operator,r.events,r.days,r.last_used ? reportDate(r.last_used) : 'Sem uso',r.reviews,r.ml]),
+      totals:[['Cálculos',events],['Operadores com uso',rows.filter(r=>r.events>0).length],['Sem uso',rows.filter(r=>!r.events).length],['Volume calculado (mL)',sum('ml')]]
+    };
+  }
+  const monthly = kind === 'monthly';
+  return {
+    title: monthly ? 'Arquivo mensal' : 'Comparativo',
+    note: (monthly ? 'Meses anteriores à coleta podem não ter comparativo. ' : '') +
+      'Apenas pares válidos entram na economia estimada. Sem referência compatível, acima do limite ou em revisão, o cálculo fica de fora. Volume calculado não confirma administração.',
+    columns: [...(monthly ? ['Mês','Volume total (mL)'] : ['Exame','Canais','Referência']), 'Cálculos','Revisões','Comparáveis',...columns],
+    rows:rows.map(r => [...(monthly ? [r.month_start.slice(0,7),r.ml] : [displayName(r.exam),r.channels,r.label || 'Sem referência']),r.events,r.reviews,r.matched,...savings(r)]),
+    totals:[['Comparáveis',matched + ' de ' + events],['Anterior (mL)',matched ? previous : null],['ClariACE (mL)',matched ? sum('clari_ml') : null],['Diferença (mL)',matched ? delta : null],['Economia estimada (%)',previous ? reportNumber(100*delta/previous) : null]]
+  };
+}
+
+function drawReportPage() {
+  const body = $('#report-table tbody');
+  body.replaceChildren();
+  const offset = reportPage * 10;
+  const headings = $('#report-table thead tr').cells;
+  reportRows.slice(offset,offset+10).forEach(row => {
+    const tr = element('tr');
+    row.forEach((v,i) => {
+      const cell = element('td','',typeof v === 'number' ? fmt(v) : v ?? '—');
+      cell.dataset.label = headings[i].textContent;
+      tr.append(cell);
+    });
+    body.append(tr);
+  });
+  if (!reportRows.length) replaceWithMessage(body,headings.length,'Nenhum dado disponível para este período.');
+  $('#report-pages').hidden = reportRows.length <= 10;
+  $('#report-pages span').textContent = (offset+1) + '–' + Math.min(offset+10,reportRows.length) + ' de ' + reportRows.length;
+  $('#report-prev').disabled = !offset;
+  $('#report-next').disabled = offset+10 >= reportRows.length;
+}
+
+async function fetchUnitReport(exporting = false) {
+  const kind = currentView;
+  const rev = ++unitReportRevision;
+  const unit = reportUnit.value;
+  const days = Number(reportDays.value);
+  reportExport.disabled = true;
+  $('#report-days-wrap').hidden = kind === 'monthly';
+  $('#report-pages').hidden = true;
+  $('#report-table thead').replaceChildren();
+  $('#report-table tbody').replaceChildren();
+  $('#report-overview').replaceChildren();
+  $('#report-heading').textContent = '';
+  $('#report-note').textContent = '';
+  reportRows = [];
+  if (!unit) {
+    $('#report-heading').closest('article').hidden = true;
+    return setStatus(reportStatus,reportUnit.options.length > 1 ? 'Selecione uma unidade para ver os dados.' : 'Nenhuma unidade disponível para consulta.');
+  }
+  $('#report-heading').closest('article').hidden = false;
+  setStatus(reportStatus,exporting ? 'Preparando Excel…' : 'Carregando relatório…');
+  try {
+    const {data,error} = await supabase.rpc('clari_report',{p_unit:unit,p_kind:kind,p_days:days,p_export:exporting});
+    if (rev !== unitReportRevision) return;
+    if (error || !Array.isArray(data?.rows)) throw new Error('report');
+    const model = reportModel(kind,data.rows);
+    reportRows = model.rows;
+    reportPage = 0;
+    const header = element('tr');
+    model.columns.forEach(label => header.append(element('th','',label)));
+    $('#report-table thead').append(header);
+    $('#report-heading').textContent = data.unit;
+    $('#report-note').textContent = model.note;
+    model.totals.forEach(([label,value],i) => {
+      const card = element('article',i ? 'stat' : 'stat stat-main');
+      card.append(element('span','',label),element('strong','',typeof value === 'number' ? fmt(value) : value ?? '—'));
+      $('#report-overview').append(card);
+    });
+    drawReportPage();
+    reportExport.disabled = !model.rows.length;
+    setStatus(reportStatus,'');
+    if (exporting && model.rows.length) {
+      downloadReport(model.title,[['Unidade',data.unit],['Gerado em (Brasília)',reportDate(data.generated)],
+        ['Período',kind==='monthly'?'Todos os meses arquivados':reportDate(data.start)+' a '+reportDate(data.generated)],['Observação',model.note]],model.columns,model.rows,model.totals);
+    }
+  } catch {
+    if (rev===unitReportRevision) setStatus(reportStatus,'Relatório indisponível. Verifique o acesso à unidade e tente novamente.', 'error');
+  }
+}
+reportUnit.onchange = reportDays.onchange = $('#report-refresh').onclick = () => fetchUnitReport();
+reportExport.onclick = () => fetchUnitReport(true);
+$('#report-prev').onclick = () => { reportPage--; drawReportPage(); };
+$('#report-next').onclick = () => { reportPage++; drawReportPage(); };
+
+async function loadBaselines(id) {
+  const list = $('#baseline-list');
+  list.textContent = 'Carregando…';
+  const {data,error} = await supabase.rpc('clari_baseline',{p_unit:id,p_date:null,p_label:null,p_rules:null,p_channels:null});
+  if (id!==protocolTargetInstitution?.id) return;
+  list.textContent = error ? 'Consulta indisponível.' : data.length ? '' : 'Nenhuma referência cadastrada.';
+  for (const version of data || []) {
+    const item = element('details');
+    item.append(element('summary','',version.label+' · '+version.channels+' canais · '+reportDate(version.starts)));
+    version.rules.forEach(r => item.append(element('p','',r.exam_key+' · '+formatBand(r.weight_band)+' · '+fmt(r.table_amount)+(r.is_per_kg?' mL/kg':' mL')+(r.limit_ml?' · limite '+fmt(r.limit_ml)+' mL':''))));
+    list.append(item);
+  }
+}
+
+function updateManagerUnits() {
+  const select = $('#manager-unit');
+  const previous = select.value;
+  select.replaceChildren(new Option('Selecione a unidade',''));
+  institutionsCache.filter(unit => !unit.archived_at).forEach(unit => select.add(new Option(unit.name,unit.id)));
+  if (institutionsCache.some(unit => unit.id === previous && !unit.archived_at)) select.value = previous;
+}
+
+let managerListRevision = 0;
+async function loadManagers() {
+  if (currentProfile?.role !== 'admin') return;
+  updateManagerUnits();
+  const revision = ++managerListRevision;
+  const session = sessionRevision;
+  const list = $('#manager-list');
+  list.replaceChildren(element('p','','Carregando gestores…'));
+  const {data,error} = await supabase.rpc('clari_list_managers');
+  if (revision !== managerListRevision || session !== sessionRevision) return;
+  list.replaceChildren();
+  if (error || !Array.isArray(data)) {
+    list.append(element('p','','Não foi possível carregar os gestores. Atualize a página.'));
+    return;
+  }
+  if (!data.length) list.append(element('p','','Nenhum gestor cadastrado.'));
+  data.forEach(manager => {
+    const card = element('article','manager-card');
+    const info = element('div');
+    const unit = institutionsCache.find(u => u.id === manager.institution_id);
+    info.append(element('strong','',manager.display_name || manager.email),
+      element('p','',manager.email),
+      element('small','', (unit?.name || 'Unidade indisponível') + ' · ' + (manager.confirmed ? 'E-mail confirmado' : 'Aguardando confirmação da conta')));
+    const revoke = element('button','danger-button','Revogar acesso');
+    revoke.type = 'button';
+    revoke.onclick = async () => {
+      if (!confirm('Revogar a consulta de ' + manager.email + ' à unidade ' + (unit?.name || '') + '?')) return;
+      revoke.disabled = true;
+      const {error} = await supabase.rpc('clari_manage_manager',{p_email:manager.email,p_unit:manager.institution_id,p_enabled:false});
+      if (session !== sessionRevision) return;
+      revoke.disabled = false;
+      setStatus($('#manager-status'),error ? 'Não foi possível revogar o acesso.' : 'Acesso revogado.',error ? 'error' : 'success');
+      if (!error) void loadManagers();
+    };
+    card.append(info,revoke);
+    list.append(card);
+  });
+}
+$('#manager-form').onsubmit = async event => {
+  event.preventDefault();
+  if (currentProfile?.role !== 'admin' || !event.currentTarget.reportValidity()) return;
+  const email = $('#manager-email').value.trim().toLowerCase();
+  const unit = $('#manager-unit').value;
+  const name = institutionsCache.find(item => item.id === unit)?.name;
+  if (!email || !name) return;
+  if (!confirm('Cadastrar ' + email + ' como gestor de ' + name + '? A consulta inclui relatórios e exportação dessa unidade.')) return;
+  const session = sessionRevision;
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  const {error} = await supabase.rpc('clari_manage_manager',{p_email:email,p_unit:unit,p_enabled:true});
+  if (session !== sessionRevision) return;
+  button.disabled = false;
+  if (error) return setStatus($('#manager-status'),'Não foi possível cadastrar. Confira o e-mail e a unidade.','error');
+  $('#manager-email').value = '';
+  setStatus($('#manager-status'),'Gestor cadastrado. O acesso ficará disponível após a confirmação do e-mail.','success');
+  await loadManagers();
+};
+
+// Cada edição parte de uma versão completa e cria um rascunho independente.
+const protocolEditor = $('#protocol-editor');
+const editorList = $('#editor-rules');
+const editorSearch = $('#editor-query');
+const editorError = $('#editor-error');
+let editSession;
+
+function filterEditor() {
+  const query = normalizeText(editorSearch.value.trim());
+  let visible = 0;
+  for (const row of editorList.children) {
+    row.hidden = !normalizeText(row.querySelector('input').value).includes(query);
+    if (!row.hidden) visible++;
+  }
+  $('#editor-count').textContent = visible ? 'Exibindo ' + visible + ' de ' + editorList.childElementCount + ' regras. Selecione uma para editar.' : 'Nenhuma regra encontrada.';
+}
+
+function editorField(container, name, title, value, options) {
+  const label = element('label','',title);
+  const field = element(options ? 'select' : name === 'notes' ? 'textarea' : 'input');
+  field.name = name;
+  if (options) for (const [key,text] of options) field.add(new Option(text,key));
+  if (name === 'exam') field.maxLength = 100;
+  else if (!options && name !== 'notes') field.inputMode = 'decimal';
+  field.value = value ?? '';
+  label.append(field);
+  container.append(label);
+  return field;
+}
+
+function addEditorRow(original) {
+  const row = element('details','editor-rule');
+  const summary = element('summary');
+  const title = element('strong');
+  const amount = element('span');
+  summary.append(title,amount);
+  const grid = element('div','editor-grid');
+  const exam = editorField(grid,'exam','Exame',original?.exam_key);
+  const band = editorField(grid,'band','Faixa de peso',original?.weight_band ?? 'ANY',
+    [['ANY','Regra geral'],['UP_TO_80','Até 80 kg'],['OVER_81','Acima de 80 kg']]);
+  const volume = editorField(grid,'volume','Volume',original?.table_amount);
+  const unit = editorField(grid,'unit','Unidade',original?.is_per_kg ? 'mL/kg' : 'mL',[['mL','mL'],['mL/kg','mL/kg']]);
+  const flow = editorField(grid,'flow','Fluxo (mL/s)',original?.flow_ml_s);
+  const limit = editorField(grid,'limit','Limite (mL)',original?.limit_ml);
+  const gauges = new Set(['22','20','18',...Object.keys(original?.jelco_reference || {})]);
+  const jelco = [...gauges].map(gauge => [gauge,editorField(grid,'jelco'+gauge,'Jelco '+gauge+'G (mL/s)',original?.jelco_reference?.[gauge])]);
+  const notes = editorField(grid,'notes','Observações',(original?.notes || []).join('\n'));
+  const initialNotes = notes.value;
+  const remove = element('button','danger-button','Remover regra');
+  remove.type = 'button';
+  remove.onclick = () => {
+    if (!confirm('Remover esta regra do novo rascunho?')) return;
+    row.remove();
+    editSession.dirty = true;
+    filterEditor();
+  };
+  grid.append(remove);
+  row.append(summary,grid);
+  editorList.append(row);
+  function update() {
+    title.textContent = (exam.value || 'Novo exame') + ' · ' + band.selectedOptions[0].textContent;
+    amount.textContent = (volume.value || '—') + ' ' + unit.value + (flow.value ? ' · '+flow.value+' mL/s' : '');
+  }
+  grid.oninput = () => {
+    editSession.dirty = true;
+    row.classList.add('changed');
+    update();
+  };
+  update();
+  row.toRule = () => {
+    function decimal(field, places, whole, required = false) {
+      const raw = field.value.trim().replace(',','.');
+      if (!raw && !required) return null;
+      if (!/^\d+(?:\.\d+)?$/.test(raw) || !Number(raw) || Number(raw)>=10**whole || (raw.split('.')[1]?.length || 0)>places) {
+        field.focus();
+        throw new Error('Informe um valor positivo com até '+places+' casas decimais.');
+      }
+      return Number(raw);
+    }
+    const key = exam.value === original?.exam_key ? exam.value : normalizeExamKey(exam.value);
+    if (!key || key.length>100) throw new Error('Confira o nome do exame.');
+    const value = decimal(volume,3,5,true);
+    const refs = {};
+    for (const [gauge,field] of jelco) {
+      const ref = decimal(field,2,4);
+      if (ref !== null) refs[gauge] = ref;
+    }
+    const perKg = unit.value === 'mL/kg';
+    const rule = {
+      exam_key:key,weight_band:band.value,table_amount:value,is_per_kg:perKg,
+      value_text:original && value===Number(original.table_amount) && perKg===original.is_per_kg ? original.value_text : fmt(value)+' '+unit.value,
+      flow_ml_s:decimal(flow,2,4),limit_ml:decimal(limit,2,6),
+      jelco_reference:Object.keys(refs).length ? refs : null,
+      notes:original && notes.value===initialNotes ? original.notes : notes.value.split('\n').filter(line=>line.trim()),
+      source_sheet:'Edição manual',source_cell:key+' · '+band.value
+    };
+    if (original && Object.keys(rule).every(k => k.startsWith('source_') || k==='jelco_reference' || JSON.stringify(original[k])===JSON.stringify(rule[k]))
+      && [...gauges].every(g => (original.jelco_reference?.[g] ?? null)===(refs[g] ?? null))) return original;
+    return rule;
+  };
+  return row;
+}
+
+async function openProtocolEditor(protocol,button) {
+  const institution = managedInstitution;
+  const session = sessionRevision;
+  button.disabled = true;
+  setStatus($('#protocol-manage-status'),'Carregando regras…');
+  const {data,error} = await supabase.rpc('admin_list_protocol_rules',{p_protocol_version_id:protocol.id});
+  button.disabled = false;
+  if (session!==sessionRevision || !protocolManageDialog.open || managedInstitution!==institution || !button.isConnected) return;
+  if (error || !Array.isArray(data) || !data.length || data.length!==Number(protocol.rule_count) ||
+      data.some(rule => !['ANY','UP_TO_80','OVER_81'].includes(rule.weight_band) || typeof rule.is_per_kg!=='boolean')) {
+    setStatus($('#protocol-manage-status'),'Não foi possível conferir todas as regras. Reabra o protocolo e tente novamente.','error');
+    return;
+  }
+  setStatus($('#protocol-manage-status'),'');
+  editSession = {institution,protocol,session,dirty:false,saving:false};
+  $('#editor-title').textContent = institution.name+' · '+protocol.channels+' canais';
+  $('#editor-origin').textContent = 'Base '+protocol.version_label+' · Contraste '+protocol.concentration+'. A versão em uso só muda após a ativação.';
+  $('#editor-version').value = getSuggestedVersion(institution.id,protocol.channels);
+  editorSearch.value = editorError.textContent = '';
+  editorList.replaceChildren();
+  data.forEach(addEditorRow);
+  filterEditor();
+  protocolEditor.showModal();
+  protocolEditor.querySelector('.dialog-body').scrollTop = 0;
+}
+
+function closeEditor() {
+  if (editSession.saving || (editSession.dirty && !confirm('Descartar as alterações deste rascunho?'))) return;
+  protocolEditor.close();
+}
+$('#editor-close').onclick = $('#editor-cancel').onclick = closeEditor;
+protocolEditor.oncancel = event => { event.preventDefault(); closeEditor(); };
+protocolEditor.onclose = () => { editorList.replaceChildren(); editSession = null; };
+editorSearch.oninput = filterEditor;
+$('#editor-add').onclick = () => {
+  editorSearch.value = '';
+  const row = addEditorRow(null);
+  row.open = true;
+  editSession.dirty = true;
+  filterEditor();
+  row.querySelector('input').focus();
+};
+$('#editor-form').onsubmit = async event => {
+  event.preventDefault();
+  const state = editSession;
+  if (!state || state.saving || state.session!==sessionRevision || currentProfile?.role!=='admin') return;
+  const {institution,protocol} = state;
+  const version = $('#editor-version').value.trim();
+  editorError.textContent = '';
+  if (!version || protocolVersionsCache.some(v => v.institution_id===institution.id && v.channels===protocol.channels && v.version_label.toLowerCase()===version.toLowerCase())) {
+    editorError.textContent = 'Informe uma versão inédita.';
+    $('#editor-version').focus();
+    return;
+  }
+  const rules = [];
+  const keys = new Set();
+  for (const row of editorList.children) {
+    try {
+      const rule = row.toRule();
+      const key = rule.exam_key.toUpperCase()+'|'+rule.weight_band;
+      if (keys.has(key)) throw new Error('Exame e faixa de peso duplicados.');
+      keys.add(key);
+      rules.push(rule);
+    } catch (error) {
+      editorSearch.value = '';
+      filterEditor();
+      row.open = true;
+      row.scrollIntoView({block:'center'});
+      editorError.textContent = error.message;
+      return;
+    }
+  }
+  if (!rules.length) {
+    editorError.textContent = 'Adicione pelo menos uma regra.';
+    return;
+  }
+  if (!confirm('Salvar '+version+' com '+rules.length+' regras para '+institution.name+' como rascunho?')) return;
+  state.saving = true;
+  const form = event.currentTarget;
+  form.inert = true;
+  try {
+    const {error} = await supabase.rpc('admin_save_institution_protocol',{
+      p_institution_id:institution.id,p_institution_name:institution.name,p_channels:protocol.channels,
+      p_version_label:version,p_source_file:'Edição de '+protocol.version_label,p_source_sheet:protocol.source_sheet,p_rules:rules
+    });
+    if (error) throw error;
+  } catch {
+    editorError.textContent = 'Falha ao salvar. Confira a versão e as regras.';
+    return;
+  } finally {
+    form.inert = false;
+    state.saving = false;
+  }
+  if (state.session!==sessionRevision || editSession!==state) return;
+  protocolEditor.close();
+  const loaded = await populateAdminData();
+  if (loaded) renderProtocolManagement();
+  setStatus($('#protocol-manage-status'),loaded ? 'Rascunho '+version+' salvo. Revise antes de ativar.' : 'Rascunho salvo. Reabra para atualizar a lista.',loaded ? 'success' : 'error');
+};

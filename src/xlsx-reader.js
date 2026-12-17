@@ -33,3 +33,16 @@ export async function readWorkbook(file) {
     };
   });
 }
+
+
+export function downloadReport(title, meta, columns, rows, totals) {
+  const book = XLSX.utils.book_new();
+  // Strings are written as text cells. Never construct a formula from imported values.
+  for (const [name, data] of [['Resumo', [...meta, ...totals]], [title, [columns, ...rows]]]) {
+    const sheet = XLSX.utils.aoa_to_sheet(data);
+    sheet['!cols'] = data[0].map((_, i) => ({ wch: i === 0 ? 36 : name === 'Resumo' ? 50 : 24 }));
+    if (name === title) sheet['!autofilter'] = { ref: sheet['!ref'] };
+    XLSX.utils.book_append_sheet(book, sheet, name);
+  }
+  XLSX.writeFile(book, 'ClariACE-' + title + '.xlsx', { compression: true });
+}

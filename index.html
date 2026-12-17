@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#07384a">
   <meta name="description" content="Calculadora ClariACE de volume de contraste, com registro seguro de uso por instituição e operador.">
   <title>Calculadora de contraste | ClariACE</title>
-  <link rel="stylesheet" href="style.css?v=20261118-tech-cleanup-1">
+  <link rel="stylesheet" href="style.css?v=protocol-edit-1">
 </head>
 <body>
   <header class="header">
     <div class="header-inner">
       <img src="assets/clariace-logo.png" alt="ClariACE" class="logo">
-      <div class="header-actions">
-        <span class="header-label">FERRAMENTA CLÍNICA</span>
+      <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="app-tabs">☰ Menu</button><div class="header-actions">
+        <span class="header-label">Plataforma clínica</span>
         <span id="session-name" class="session-name" hidden></span>
         <button id="sign-out" class="secondary-button" type="button" hidden>Sair</button>
       </div>
@@ -23,9 +23,9 @@
   <main class="container">
     <div class="intro">
       <div>
-        <span class="eyebrow"><span class="dot"></span> APOIO AO EXAME</span>
+        <span class="eyebrow"><span class="dot"></span> CLARIACE</span>
         <h1>Calculadora de contraste</h1>
-        <p>Consulte o volume conforme os parâmetros do exame e as tabelas ClariACE.</p>
+        <p>Calcule o volume de contraste e acompanhe o uso por unidade.</p>
       </div>
       <div class="intro-mark" aria-hidden="true">✳</div>
     </div>
@@ -47,12 +47,12 @@
       </div>
       <div id="signup-panel" class="auth-panel" role="tabpanel" hidden>
         <form id="signup-form" novalidate>
-          <div class="field"><label for="signup-name">Nome do operador</label><input id="signup-name" maxlength="100" autocomplete="name" required></div>
-          <div class="field"><label for="signup-institution">Clínica ou hospital</label><input id="signup-institution" maxlength="120" autocomplete="organization" required><p class="hint">A equipe ClariACE vinculará sua conta à instituição cadastrada.</p></div>
+          <div class="field"><label for="signup-name">Nome</label><input id="signup-name" maxlength="100" autocomplete="name" required></div>
+          <div class="field"><label for="signup-institution">Clínica ou hospital</label><input id="signup-institution" maxlength="120" autocomplete="organization"><p class="hint">Informe a unidade se for técnico. Gestores podem deixar em branco.</p></div>
           <div class="field"><label for="signup-email">E-mail</label><input id="signup-email" type="email" autocomplete="email" required></div>
           <div class="field"><label for="signup-password">Senha</label><input id="signup-password" type="password" minlength="12" autocomplete="new-password" aria-describedby="password-hint" required><p class="hint" id="password-hint">Use pelo menos 12 caracteres.</p></div>
           <button class="primary" type="submit">Enviar solicitação <span aria-hidden="true">→</span></button>
-          <p class="hint">Este cadastro é para operadores de clínicas e hospitais. O acesso de administrador global da plataforma é concedido separadamente pela equipe ClariACE.</p>
+          <p class="hint">Este cadastro é para técnicos e gestores de clínicas e hospitais. O acesso de administrador global da plataforma é concedido separadamente pela equipe ClariACE.</p>
         </form>
       </div>
       <p id="auth-status" class="status-message" role="status" aria-live="polite"></p>
@@ -83,10 +83,8 @@
     </section>
 
     <div id="app-screen" hidden>
-      <nav id="app-tabs" class="app-tabs" aria-label="Seções da plataforma" hidden>
-        <button id="show-calculator" class="app-tab is-active" type="button">Calculadora</button>
-        <button id="show-dashboard" class="app-tab" type="button">Painel de gestão</button>
-      </nav>
+      <nav id="app-tabs" aria-label="Seções da plataforma"></nav>
+      <header class="view-heading"><div><h1 id="view-title" tabindex="-1"></h1><p id="view-description"></p></div></header>
 
       <section id="calculator-screen">
         <div class="workspace">
@@ -116,37 +114,69 @@
             <div class="result-footer"><span aria-hidden="true">ⓘ</span><p>Confira os parâmetros e valide o resultado com o protocolo e o profissional responsável antes da administração.</p></div>
           </section>
         </div>
-        <section class="history-card card" aria-labelledby="personal-history-title">
+        <section id="my-records" class="history-card card" aria-labelledby="personal-history-title" hidden>
           <div class="card-heading"><div><span class="section-kicker">REGISTROS RECENTES</span><h2 id="personal-history-title">Meus últimos cálculos</h2><p>O histórico detalhado fica disponível por 60 dias.</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Data e hora</th><th>ID do paciente</th><th>Exame</th><th>Volume calculado</th><th>Situação</th></tr></thead><tbody id="personal-history-body"><tr><td colspan="5" class="table-empty">Os cálculos recentes aparecerão aqui.</td></tr></tbody></table></div>
         </section>
       </section>
 
-      <section id="dashboard-screen" hidden aria-labelledby="dashboard-title">
-        <div class="dashboard-heading"><div><span class="section-kicker">GESTÃO / RELATÓRIOS</span><h2 id="dashboard-title">Painel de uso</h2><p>Consulte cálculos por período, instituição, operador ou ID exato do paciente.</p></div><span class="retention-chip">Detalhes por 60 dias</span></div>
-        <section class="filters-card card" aria-label="Filtros do painel">
+      <section id="dashboard-screen" hidden aria-labelledby="view-title">
+        <p id="dashboard-status" class="status-message" role="status"></p>
+        <section data-views="usage comparison monthly" class="report-workspace">
+          <div class="card report-filters">
+            <label>Unidade<select id="report-unit"></select></label>
+            <label id="report-days-wrap">Período<select id="report-days"><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="60">Últimos 60 dias</option></select></label>
+            <button class="secondary-button" id="report-refresh">Atualizar</button>
+            <button class="primary" id="report-excel" disabled>Baixar Excel</button>
+          </div>
+          <p class="status-message" role="status" id="report-status"></p>
+          <div id="report-overview" class="summary-grid"></div>
+          <article class="history-card card">
+            <h2 id="report-heading"></h2>
+            <p id="report-note" class="records-note"></p>
+            <div class="table-wrap"><table aria-labelledby="report-heading" id="report-table"><thead></thead><tbody></tbody></table></div>
+            <nav class="records-pages" id="report-pages" aria-label="Páginas do relatório"><span role="status"></span><button id="report-prev" class="secondary-button">Anterior</button><button id="report-next" class="secondary-button">Próxima</button></nav>
+          </article>
+        </section>
+        <section data-views="overview records" class="filters-card card" aria-label="Filtros do painel">
           <div class="filters-grid">
             <div class="field"><label for="period-filter">Período</label><div class="select-wrap"><select id="period-filter"><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option></select></div></div>
-            <div class="field"><label for="institution-filter">Instituição</label><div class="select-wrap"><select id="institution-filter"><option value="">Todas as instituições</option></select></div></div>
+            <div class="field"><label id="institution-filter-label" for="institution-filter">Instituição</label><div class="select-wrap"><select id="institution-filter"><option value="">Todas as instituições</option></select></div></div>
             <div class="field"><label for="operator-filter">Operador</label><div class="select-wrap"><select id="operator-filter"><option value="">Todos os operadores</option></select></div></div>
-            <div class="field"><label for="patient-filter">ID exato do paciente</label><input id="patient-filter" type="search" maxlength="80" autocomplete="off" placeholder="Buscar ID"></div>
+            <button id="refresh-dashboard" class="secondary-button" type="button">Atualizar</button>
           </div>
-          <button id="refresh-dashboard" class="secondary-button" type="button">Atualizar painel</button>
-          <p id="dashboard-status" class="status-message" role="status" aria-live="polite"></p>
         </section>
-        <div class="metrics-grid" aria-live="polite">
-          <article class="metric-card"><span>Cálculos no período</span><strong id="metric-count">—</strong></article>
-          <article class="metric-card"><span>Volume calculado</span><strong id="metric-volume">—</strong></article>
-          <article class="metric-card"><span>Cálculos dentro da tabela</span><strong id="metric-success">—</strong></article>
-          <article class="metric-card"><span>Revisões necessárias</span><strong id="metric-review">—</strong></article>
+        <div data-views="overview" class="summary-grid" aria-live="polite">
+          <article class="stat stat-main"><span>Cálculos no período</span><strong id="metric-count">—</strong><small id="summary-period"></small></article>
+          <article class="stat"><span>Volume calculado</span><strong id="metric-volume">—</strong><small>Soma dos volumes calculados</small></article>
+          <article class="stat breakdown">
+            <div class="ring" aria-hidden="true"><b id="ratio">—</b></div>
+            <div><span>Conformidade com a tabela</span>
+            <button type="button" data-outcome="success">Conforme à tabela <b id="metric-success">—</b></button>
+            <button type="button" data-outcome="review">Para revisão <b id="metric-review">—</b></button></div>
+          </article>
         </div>
-        <section class="history-card card" aria-labelledby="all-history-title">
-          <div class="card-heading"><div><span class="section-kicker">DETALHAMENTO</span><h2 id="all-history-title">Cálculos registrados</h2><p>IDs aparecem mascarados; a busca aceita o ID completo.</p></div></div>
-          <div class="table-wrap"><table><thead><tr><th>Data e hora</th><th>ID do paciente</th><th>Instituição</th><th>Operador</th><th>Exame</th><th>Contraste</th><th>Peso</th><th>Volume calculado</th><th>Situação</th></tr></thead><tbody id="dashboard-history-body"><tr><td colspan="9" class="table-empty">Ajuste os filtros e atualize o painel.</td></tr></tbody></table></div>
+        <section data-views="overview records" class="history-card card report" aria-labelledby="all-history-title">
+          <div class="records-head">
+            <h2 id="all-history-title" tabindex="-1">Cálculos registrados</h2><button type="button" class="view-all" data-views="overview">Ver histórico →</button>
+            <input data-views="records" id="patient-filter" type="search" maxlength="80" autocomplete="off" aria-label="ID exato do paciente" placeholder="ID exato do paciente">
+            <select data-views="records" id="record-state" aria-label="Filtrar por situação">
+              <option value="">Todas as situações</option><option value="review">Todas as revisões</option>
+              <option value="limit_exceeded">Limite excedido</option><option value="not_defined">Sem regra aplicável</option><option value="success">Conforme à tabela</option>
+            </select>
+          </div>
+          <p data-views="records" class="records-note">Para revisão inclui cálculos acima do limite ou sem regra aplicável.</p>
+          <div class="records-table"><table aria-labelledby="all-history-title"><thead><tr><th>Data e hora</th><th>ID do paciente</th><th>Instituição / operador</th><th>Exame / contraste</th><th>Peso</th><th>Volume</th><th>Situação</th></tr></thead><tbody id="dashboard-history-body"></tbody></table></div>
+          <nav data-views="records" class="records-pages" aria-label="Paginação de cálculos">
+            <span id="record-count" role="status"></span>
+            <button type="button" class="secondary-button" id="records-prev">Anterior</button>
+            <strong id="records-page"></strong>
+            <button type="button" class="secondary-button" id="records-next">Próxima</button>
+          </nav>
         </section>
-        <div class="admin-grid">
-          <section class="card admin-card" aria-labelledby="institutions-title">
-            <div class="card-heading"><div><span class="section-kicker">CADASTRO</span><h2 id="institutions-title">Instituições</h2><p>Cadastre unidades e configure seus protocolos.</p></div></div>
+        <div data-views="units operators" class="admin-grid">
+          <section data-views="units" class="card admin-card" aria-labelledby="institutions-title">
+            <div class="card-heading"><div><span class="section-kicker">CADASTRO</span><h2 id="institutions-title">Instituições</h2><p id="institutions-description">Cadastre unidades e configure seus protocolos.</p></div></div>
             <button id="add-institution" class="primary institution-create-button" type="button">Cadastrar instituição</button>
             <p id="institution-status" class="status-message" role="status" aria-live="polite"></p>
             <div class="admin-search-field">
@@ -155,7 +185,7 @@
               <input id="institution-search" type="search" placeholder="Buscar por nome da unidade" autocomplete="off">
             </div>
             <p id="institution-search-count" class="admin-search-count" role="status" aria-live="polite"></p>
-            <div class="admin-list-toggle" role="group" aria-label="Filtrar instituições">
+            <div id="institution-state-filters" class="admin-list-toggle" role="group" aria-label="Filtrar instituições">
               <button id="show-active-institutions" type="button" aria-pressed="true">Ativas</button>
               <button id="show-archived-institutions" type="button" aria-pressed="false">Arquivadas</button>
             </div>
@@ -169,15 +199,15 @@
               </div>
             </nav>
           </section>
-          <section class="card admin-card" aria-labelledby="operators-title">
-            <div class="card-heading"><div><span class="section-kicker">ACESSO</span><h2 id="operators-title">Operadores</h2><p>Gerencie solicitações, vínculos e acesso.</p></div></div>
+          <section data-views="operators" class="card admin-card" aria-labelledby="operators-title">
+            <div class="card-heading"><div><span class="section-kicker">ACESSO</span><h2 id="operators-title">Operadores</h2><p>Salve a unidade para habilitar a consulta. Libere a calculadora apenas para técnicos.</p></div></div>
             <div class="admin-search-field">
               <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.75"></circle><path d="m16 16 4 4"></path></svg>
               <label class="sr-only" for="operator-search">Buscar operadores</label>
               <input id="operator-search" type="search" placeholder="Nome, e-mail ou instituição" autocomplete="off">
             </div>
             <p id="operator-search-count" class="admin-search-count" role="status" aria-live="polite"></p>
-            <div class="admin-list-toggle" role="group" aria-label="Filtrar operadores">
+            <p class="records-note">Salve o vínculo para habilitar a consulta. Deixe a calculadora desmarcada para quem só acompanha os relatórios.</p><div class="admin-list-toggle" role="group" aria-label="Filtrar operadores">
               <button id="show-current-operators" type="button" aria-pressed="true">Operadores</button>
               <button id="show-removed-operators" type="button" aria-pressed="false">Removidos</button>
             </div>
@@ -192,10 +222,27 @@
             </nav>
           </section>
         </div>
-        <section class="history-card card" aria-labelledby="archive-title">
-          <div class="card-heading"><div><span class="section-kicker">APÓS 60 DIAS</span><h2 id="archive-title">Totais mensais agregados</h2><p>Sem ID do paciente, peso ou identificação do operador.</p></div></div>
-          <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Instituição</th><th>Cálculos</th><th>Dentro da tabela</th><th>Revisões</th><th>Volume calculado</th></tr></thead><tbody id="archive-body"><tr><td colspan="6" class="table-empty">Os totais serão arquivados após 60 dias.</td></tr></tbody></table></div>
+        <section data-views="managers" class="history-card card" id="manager-management" aria-labelledby="manager-title">
+          <h2 id="manager-title">Gestores da unidade</h2>
+          <p>Cadastre o e-mail e a unidade para liberar os relatórios. A pessoa deve criar uma conta e confirmar o e-mail para entrar.</p>
+          <form id="manager-form" class="report-filters">
+            <label>E-mail do gestor<input id="manager-email" type="email" maxlength="254" autocomplete="email" required placeholder="gestor@clinica.com"></label>
+            <label>Unidade<select id="manager-unit" required></select></label>
+            <button type="submit" class="primary">Cadastrar gestor</button>
+          </form>
+          <p id="manager-status" role="status" class="status-message"></p>
+          <div id="manager-list" class="manager-list"></div>
         </section>
+        <section data-views="admins" id="platform-admin-management" class="history-card card platform-admin-management" hidden aria-labelledby="platform-admin-title">
+          <div class="card-heading"><div><span class="section-kicker">ADMINISTRAÇÃO GLOBAL</span><h2 id="platform-admin-title">Administradores da plataforma</h2><p>Promova uma conta existente e com e-mail confirmado para administração global.</p></div></div>
+          <form id="platform-admin-form" class="platform-admin-form" novalidate>
+            <div class="field"><label for="platform-admin-email">E-mail da conta</label><input id="platform-admin-email" type="email" maxlength="254" autocomplete="email" required placeholder="nome@empresa.com"></div>
+            <button id="promote-platform-admin" class="secondary-button" type="submit">Promover a admin global</button>
+          </form>
+          <p class="manager-scope-note">Administradores globais acessam todas as unidades e relatórios. Confirme a identidade e a necessidade de acesso antes de promover.</p>
+          <p id="platform-admin-status" class="status-message" role="status" aria-live="polite"></p>
+        </section>
+
       </section>
 
       <dialog id="institution-dialog" class="management-dialog" aria-labelledby="institution-dialog-title">
@@ -211,6 +258,11 @@
               <div class="field"><label for="protocol-version-label">Versão</label><input id="protocol-version-label" maxlength="40" value="v1" required></div>
             </div>
             <p id="institution-protocol-status" class="status-message" role="status" aria-live="polite"></p>
+            <section id="baseline-fields" hidden>
+              <label>Comparar a partir de (horário de Brasília)<input type="date" id="baseline-date"></label>
+              <p>Informe a regra anterior equivalente para cada exame. A referência vale para o contraste 370 e os canais escolhidos, com ou sem injetora. Apenas volume, faixa de peso e limite entram na comparação.</p>
+              <details><summary>Referências cadastradas</summary><div id="baseline-list"></div></details>
+            </section>
             <div class="protocol-mode-switch" role="group" aria-label="Como cadastrar o protocolo">
               <button type="button" class="is-selected" data-protocol-mode="manual" aria-pressed="true">Preencher formulário</button>
               <button type="button" data-protocol-mode="import" aria-pressed="false">Importar planilha</button>
@@ -255,6 +307,31 @@
         </form>
       </dialog>
 
+      <dialog id="protocol-editor" class="management-dialog" aria-labelledby="editor-title">
+        <form class="dialog-panel" id="editor-form" novalidate>
+          <header class="dialog-heading">
+            <div><span class="section-kicker">EDITAR PROTOCOLO</span><h2 id="editor-title"></h2>
+              <p id="editor-origin"></p>
+            </div>
+            <button type="button" class="dialog-close" id="editor-close" aria-label="Fechar edição">×</button>
+          </header>
+          <div class="dialog-body">
+            <div class="editor-toolbar">
+              <label>Nova versão<input required id="editor-version" maxlength="40"></label>
+              <label>Buscar exame<input id="editor-query" type="search" placeholder="Nome do exame" autocomplete="off"></label>
+              <button type="button" class="secondary-button" id="editor-add">+ Adicionar regra</button>
+            </div>
+            <p class="records-note" role="status" id="editor-count"></p>
+            <div id="editor-rules"></div>
+          </div>
+          <footer class="dialog-actions">
+            <span role="alert" id="editor-error"></span>
+            <button type="button" class="secondary-button" id="editor-cancel">Cancelar</button>
+            <button type="submit" class="primary" id="editor-save">Salvar rascunho</button>
+          </footer>
+        </form>
+      </dialog>
+
       <dialog id="protocol-manage-dialog" class="management-dialog" aria-labelledby="protocol-manage-title">
         <div class="dialog-panel">
           <header class="dialog-heading"><div><span class="section-kicker">GESTÃO / REGRAS CLÍNICAS</span><h2 id="protocol-manage-title">Protocolos da instituição</h2><p id="protocol-manage-description">Revise cada versão antes de ativá-la para cálculos novos.</p></div><button id="close-protocol-manage" class="dialog-close" type="button" aria-label="Fechar protocolos">×</button></header>
@@ -266,8 +343,8 @@
 
     <div class="source-note"><span aria-hidden="true">✳</span><p>Resultado calculado a partir das tabelas ClariACE aprovadas e registrado para auditoria. A calculadora apoia a prática clínica; confira o protocolo e a orientação do profissional responsável.</p></div>
   </main>
-  <footer><div class="footer-inner"><span>ClariACE <b> / </b> Calculadora de contraste</span><span>Apoio à prática clínica</span></div></footer>
-  <script type="module" src="app.js?v=20261118-tech-cleanup-1"></script>
+  <footer><div class="footer-inner"><span>ClariACE <b> / </b> Plataforma clínica</span><span>Apoio à prática clínica</span></div></footer>
+  <script type="module" src="app.js?v=protocol-edit-1"></script>
 </body>
 </html>
 

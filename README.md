@@ -1,6 +1,6 @@
 # Calculadora ClariACE
 
-Calculadora web estática publicada no GitHub Pages, com autenticação, histórico detalhado e painel de gestão no Supabase.
+Calculadora web estática publicada no GitHub Pages, com autenticação, histórico detalhado e painéis de gestão global e por unidade no Supabase.
 
 ## Desenvolvimento
 
@@ -24,5 +24,5 @@ Veja [SETUP.md](SETUP.md) para permitir o retorno de autenticação, criar a pri
 - O volume agregado representa o que a calculadora calculou, não confirmação de que o contraste foi administrado.
 - O ID do paciente é exibido sem censura ao operador nos próprios cálculos e aos administradores globais nos relatórios. Operadores consultam apenas os registros autorizados da própria conta/instituição.
 
-As regras e observações das planilhas ficam no schema privado do Supabase; o navegador recebe somente os nomes dos exames disponíveis por uma RPC autenticada e envia os parâmetros para outra função segura calcular. A Action de GitHub Pages publica apenas `site/`, que contém o frontend e seus assets. Dados derivados das planilhas, casos de auditoria e migrações do banco são mantidos fora deste repositório público. O provisionamento do banco é gerido separadamente pela equipe ClariACE. Valide mudanças das regras com a equipe clínica responsável antes de uso assistencial.
+As regras e observações das planilhas ficam no schema privado do Supabase; o navegador recebe somente os nomes dos exames disponíveis por uma RPC autenticada e envia os parâmetros para outra função segura calcular. Administradores globais consultam todas as unidades; gestores consultam e exportam relatórios agregados de uma única unidade, sem acesso de gestão a pacientes, protocolos ou cadastros; operadores veem os próprios cálculos. A Action de GitHub Pages publica apenas `site/`, que contém o frontend e seus assets. Dados derivados das planilhas, casos de auditoria e migrações do banco são mantidos fora deste repositório público. O provisionamento do banco é gerido separadamente pela equipe ClariACE. Valide mudanças das regras com a equipe clínica responsável antes de uso assistencial.
 
