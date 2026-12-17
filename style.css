@@ -401,3 +401,4 @@ body:has(#app-screen[hidden]) .source-note,.container:has(#auth-screen[hidden]) 
  #editor-error:not(:empty){flex-basis:100%}
  #editor-form .dialog-actions button{min-width:0;flex:1}
 }
+.manager-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}

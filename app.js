@@ -3,6 +3,12 @@ import { readWorkbook, downloadReport } from './assets/xlsx-reader.js?v=reports-
 
 const SUPABASE_URL = 'https://awnslocbcqolikzmaixz.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_uPqrlhFsvMXUE0QWDW432g_J4LBF9LM';
+const inviteParams = new URLSearchParams(window.location.hash.slice(1));
+const inviteSetupKey = 'clariace.manager-invite-setup';
+if (inviteParams.get('type') === 'invite' && inviteParams.has('access_token')) {
+  sessionStorage.setItem(inviteSetupKey, '1');
+}
+let inviteSetup = sessionStorage.getItem(inviteSetupKey) === '1';
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
 });
@@ -80,7 +86,7 @@ let currentProfile = null;
 let sessionRevision = 0;
 let isUnitManager = false;
 let managedUnitsCache = [];
-let passwordRecoveryMode = false;
+let passwordRecoveryMode = inviteSetup;
 let passwordRecoveryComplete = false;
 let institutionsCache = [];
 let operatorsCache = [];
@@ -205,6 +211,12 @@ $('#password-recovery-form').addEventListener('submit', async event => {
   event.preventDefault();
   const password = $('#recovery-password').value;
   const confirmation = $('#recovery-password-confirm').value;
+  const name = $('#invite-name').value.trim();
+  if (inviteSetup && (name.length < 2 || name.length > 100)) {
+    setStatus($('#password-recovery-status'), 'Informe seu nome para concluir o cadastro.', 'error');
+    $('#invite-name').focus();
+    return;
+  }
   if (password.length < 12) {
     setStatus($('#password-recovery-status'), 'Use uma senha com pelo menos 12 caracteres.', 'error');
     $('#recovery-password').focus();
@@ -224,6 +236,15 @@ $('#password-recovery-form').addEventListener('submit', async event => {
   if (error) {
     setStatus($('#password-recovery-status'), 'Não foi possível atualizar a senha. Solicite um novo link e tente novamente.', 'error');
     return;
+  }
+  if (inviteSetup) {
+    const { error: profileError } = await supabase.rpc('complete_manager_signup', { p_name: name });
+    if (profileError) {
+      setStatus($('#password-recovery-status'), 'A senha foi salva, mas não foi possível concluir o cadastro. Tente novamente ou fale com o administrador.', 'error');
+      return;
+    }
+    inviteSetup = false;
+    sessionStorage.removeItem(inviteSetupKey);
   }
   passwordRecoveryMode = false;
   passwordRecoveryComplete = true;
@@ -312,7 +333,7 @@ async function applySession(session) {
   sessionName.hidden = !session;
   if (!session) {
     $('.header-label').textContent = 'Plataforma clínica';
-    passwordRecoveryMode = false;
+    passwordRecoveryMode = inviteSetup;
     passwordRecoveryComplete = false;
     operatorProtocols = [];
     selectedOperatorProtocol = null;
@@ -328,6 +349,9 @@ async function applySession(session) {
   }
 
   if (passwordRecoveryMode || passwordRecoveryComplete) {
+    $('#invite-name-field').hidden = !inviteSetup;
+    $('#password-recovery-kicker').textContent = inviteSetup ? 'CONVITE CLARIACE' : 'RECUPERAÇÃO DE ACESSO';
+    $('#password-recovery-title').textContent = inviteSetup ? 'Conclua seu cadastro' : 'Defina uma nova senha';
     signOutButton.hidden = true;
     sessionName.hidden = true;
     $('#password-recovery-form').hidden = passwordRecoveryComplete;
@@ -447,6 +471,8 @@ supabase.auth.onAuthStateChange((event, session) => {
     passwordRecoveryComplete = false;
   }
   if (event === 'SIGNED_OUT') {
+    inviteSetup = false;
+    sessionStorage.removeItem(inviteSetupKey);
     passwordRecoveryMode = false;
     passwordRecoveryComplete = false;
   }
@@ -2578,9 +2604,52 @@ async function loadManagers() {
       setStatus($('#manager-status'),error ? 'Não foi possível revogar o acesso.' : 'Acesso revogado.',error ? 'error' : 'success');
       if (!error) void loadManagers();
     };
-    card.append(info,revoke);
+    const actions = element('div','manager-actions');
+    if (!manager.confirmed) {
+      const resend = element('button','secondary-button','Reenviar convite');
+      resend.type = 'button';
+      resend.onclick = async () => {
+        if (!confirm('Reenviar o convite para ' + manager.email + '?')) return;
+        await sendManagerInvite(manager.email, manager.institution_id, resend);
+      };
+      actions.append(resend);
+    }
+    actions.append(revoke);
+    card.append(info,actions);
     list.append(card);
   });
+}
+async function sendManagerInvite(email, unit, button) {
+  const session = sessionRevision;
+  button.disabled = true;
+  setStatus($('#manager-status'),'Solicitando convite…');
+  try {
+    const {data,error} = await supabase.functions.invoke('invite-manager',{body:{email,unit}});
+    if (session !== sessionRevision) return false;
+    if (error) {
+      let code = '';
+      try { code = (await error.context.json()).error; } catch { /* resposta indisponível */ }
+      const messages = {
+        cooldown: 'Aguarde 60 segundos antes de solicitar outro convite.',
+        email_limit: 'O Supabase atingiu o limite de e-mails. Aguarde e tente novamente.',
+        not_allowed: 'Não foi possível autorizar o vínculo. Confira a unidade e o cadastro.',
+        invite_failed: 'O Supabase não confirmou o envio. Confira o SMTP e tente reenviar após 60 segundos.'
+      };
+      setStatus($('#manager-status'),messages[code] || 'Não foi possível enviar o convite. Verifique a conexão e tente novamente.','error');
+      void loadManagers();
+      return false;
+    }
+    setStatus($('#manager-status'),data?.status === 'existing'
+      ? 'Esta conta já está confirmada. O acesso de gestor foi liberado; a pessoa pode entrar com sua senha.'
+      : 'Convite solicitado ao Supabase. O gestor deve abrir o link recebido para concluir o cadastro.','success');
+    void loadManagers();
+    return true;
+  } catch {
+    if (session === sessionRevision) setStatus($('#manager-status'),'Não foi possível enviar o convite. Verifique a conexão.','error');
+    return false;
+  } finally {
+    button.disabled = false;
+  }
 }
 $('#manager-form').onsubmit = async event => {
   event.preventDefault();
@@ -2589,17 +2658,9 @@ $('#manager-form').onsubmit = async event => {
   const unit = $('#manager-unit').value;
   const name = institutionsCache.find(item => item.id === unit)?.name;
   if (!email || !name) return;
-  if (!confirm('Cadastrar ' + email + ' como gestor de ' + name + '? A consulta inclui relatórios e exportação dessa unidade.')) return;
-  const session = sessionRevision;
+  if (!confirm('Convidar ' + email + ' como gestor de ' + name + '? A consulta inclui relatórios e exportação dessa unidade.')) return;
   const button = event.currentTarget.querySelector('button');
-  button.disabled = true;
-  const {error} = await supabase.rpc('clari_manage_manager',{p_email:email,p_unit:unit,p_enabled:true});
-  if (session !== sessionRevision) return;
-  button.disabled = false;
-  if (error) return setStatus($('#manager-status'),'Não foi possível cadastrar. Confira o e-mail e a unidade.','error');
-  $('#manager-email').value = '';
-  setStatus($('#manager-status'),'Gestor cadastrado. O acesso ficará disponível após a confirmação do e-mail.','success');
-  await loadManagers();
+  if (await sendManagerInvite(email,unit,button)) $('#manager-email').value = '';
 };
 
 // Cada edição parte de uma versão completa e cria um rascunho independente.

@@ -38,7 +38,9 @@ O operador solicita acesso com nome, instituição, e-mail e senha. Depois da co
 
 ### Consulta por unidade
 
-Em **Gestores**, informe o e-mail e selecione a unidade. Confirme o cadastro. A pessoa deve criar uma conta com esse e-mail e confirmar a mensagem recebida. Pode deixar a instituição em branco no cadastro se usar apenas os relatórios. A permissão técnica é gerenciada separadamente em Operadores. A consulta permite baixar relatórios agregados com os nomes dos operadores da unidade, sem identificação de pacientes. Não concede permissão para gerir cadastros ou protocolos. Use Revogar acesso na aba Gestores para retirar a consulta. Transferir, remover ou desativar o acesso técnico ativo também revoga a consulta. Solicite novo login após a mudança.
+Em **Gestores**, informe o e-mail e selecione a unidade para enviar o convite. O gestor abre o link recebido, informa o nome e define a senha. Para uma conta já confirmada, o acesso é vinculado à conta existente. O botão **Reenviar convite** fica disponível para contas pendentes, com intervalo mínimo de 60 segundos. A consulta permite baixar relatórios agregados da unidade, sem identificação de pacientes. Use **Revogar acesso** para retirar a consulta.
+
+O envio usa a Edge Function `invite-manager`, que exige sessão de administrador global. Configure em **Authentication → URL Configuration** a URL `https://clariace-calculator.iosei.co/` entre os redirecionamentos permitidos. Em **Email Templates → Invite user**, mantenha um link com `{{ .ConfirmationURL }}`. Configure SMTP próprio para produção. A solicitação de envio não comprova a entrega na caixa de entrada.
 
 ### Relatórios e referências
 

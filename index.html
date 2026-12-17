@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07384a">
   <meta name="description" content="Calculadora ClariACE de volume de contraste, com registro seguro de uso por instituição e operador.">
   <title>Calculadora de contraste | ClariACE</title>
-  <link rel="stylesheet" href="style.css?v=protocol-edit-1">
+  <link rel="stylesheet" href="style.css?v=manager-invite-1">
 </head>
 <body>
   <header class="header">
@@ -67,10 +67,11 @@
     </section>
 
     <section id="password-recovery-screen" class="auth-card card" aria-labelledby="password-recovery-title" hidden>
-      <span class="section-kicker">RECUPERAÇÃO DE ACESSO</span>
+      <span id="password-recovery-kicker" class="section-kicker">RECUPERAÇÃO DE ACESSO</span>
       <h2 id="password-recovery-title">Defina uma nova senha</h2>
       <p class="muted">Escolha uma senha com pelo menos 12 caracteres.</p>
       <form id="password-recovery-form" novalidate>
+        <div id="invite-name-field" class="field" hidden><label for="invite-name">Seu nome</label><input id="invite-name" maxlength="100" autocomplete="name"></div>
         <div class="field"><label for="recovery-password">Nova senha</label><input id="recovery-password" type="password" minlength="12" autocomplete="new-password" required></div>
         <div class="field"><label for="recovery-password-confirm">Confirme a nova senha</label><input id="recovery-password-confirm" type="password" minlength="12" autocomplete="new-password" required></div>
         <p id="password-recovery-status" class="status-message" role="status" aria-live="polite"></p>
@@ -224,11 +225,11 @@
         </div>
         <section data-views="managers" class="history-card card" id="manager-management" aria-labelledby="manager-title">
           <h2 id="manager-title">Gestores da unidade</h2>
-          <p>Cadastre o e-mail e a unidade para liberar os relatórios. A pessoa deve criar uma conta e confirmar o e-mail para entrar.</p>
+          <p>Convide o gestor por e-mail. Ele poderá concluir o cadastro e definir a senha pelo link recebido.</p>
           <form id="manager-form" class="report-filters">
             <label>E-mail do gestor<input id="manager-email" type="email" maxlength="254" autocomplete="email" required placeholder="gestor@clinica.com"></label>
             <label>Unidade<select id="manager-unit" required></select></label>
-            <button type="submit" class="primary">Cadastrar gestor</button>
+            <button type="submit" class="primary">Enviar convite</button>
           </form>
           <p id="manager-status" role="status" class="status-message"></p>
           <div id="manager-list" class="manager-list"></div>
@@ -344,7 +345,7 @@
     <div class="source-note"><span aria-hidden="true">✳</span><p>Resultado calculado a partir das tabelas ClariACE aprovadas e registrado para auditoria. A calculadora apoia a prática clínica; confira o protocolo e a orientação do profissional responsável.</p></div>
   </main>
   <footer><div class="footer-inner"><span>ClariACE <b> / </b> Plataforma clínica</span><span>Apoio à prática clínica</span></div></footer>
-  <script type="module" src="app.js?v=protocol-edit-1"></script>
+  <script type="module" src="app.js?v=manager-invite-1"></script>
 </body>
 </html>
 
