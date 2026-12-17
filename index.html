@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#07384a">
   <meta name="description" content="Calculadora ClariACE de volume de contraste, com registro seguro de uso por instituição e operador.">
   <title>Calculadora de contraste | ClariACE</title>
-  <link rel="stylesheet" href="style.css?v=manager-invite-1">
+  <link rel="stylesheet" href="style.css?v=admin-invite-1">
 </head>
 <body>
   <header class="header">
@@ -235,13 +236,14 @@
           <div id="manager-list" class="manager-list"></div>
         </section>
         <section data-views="admins" id="platform-admin-management" class="history-card card platform-admin-management" hidden aria-labelledby="platform-admin-title">
-          <div class="card-heading"><div><span class="section-kicker">ADMINISTRAÇÃO GLOBAL</span><h2 id="platform-admin-title">Administradores da plataforma</h2><p>Promova uma conta existente e com e-mail confirmado para administração global.</p></div></div>
+          <div class="card-heading"><div><span class="section-kicker">ADMINISTRAÇÃO GLOBAL</span><h2 id="platform-admin-title">Administradores da plataforma</h2><p>Convide um administrador por e-mail para concluir o cadastro.</p></div></div>
           <form id="platform-admin-form" class="platform-admin-form" novalidate>
             <div class="field"><label for="platform-admin-email">E-mail da conta</label><input id="platform-admin-email" type="email" maxlength="254" autocomplete="email" required placeholder="nome@empresa.com"></div>
-            <button id="promote-platform-admin" class="secondary-button" type="submit">Promover a admin global</button>
+            <button id="promote-platform-admin" class="primary" type="submit">Enviar convite</button>
           </form>
           <p class="manager-scope-note">Administradores globais acessam todas as unidades e relatórios. Confirme a identidade e a necessidade de acesso antes de promover.</p>
           <p id="platform-admin-status" class="status-message" role="status" aria-live="polite"></p>
+          <div id="platform-admin-invites" class="manager-list"></div>
         </section>
 
       </section>
@@ -345,7 +347,7 @@
     <div class="source-note"><span aria-hidden="true">✳</span><p>Resultado calculado a partir das tabelas ClariACE aprovadas e registrado para auditoria. A calculadora apoia a prática clínica; confira o protocolo e a orientação do profissional responsável.</p></div>
   </main>
   <footer><div class="footer-inner"><span>ClariACE <b> / </b> Plataforma clínica</span><span>Apoio à prática clínica</span></div></footer>
-  <script type="module" src="app.js?v=manager-invite-1"></script>
+  <script type="module" src="app.js?v=admin-invite-1"></script>
 </body>
 </html>
 

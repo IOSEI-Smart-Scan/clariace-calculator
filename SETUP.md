@@ -30,7 +30,9 @@ Não há uma senha inicial no código ou no banco. A pessoa convidada define a p
 
 Execute essa promoção somente para uma conta individual controlada por uma pessoa autorizada a administrar a plataforma ClariACE. Para adicionar outro administrador global, envie um convite separado e repita o `UPDATE` com o e-mail dele. Não compartilhe contas ou senhas do Supabase, nem use a chave `service_role` no site.
 
-Depois que existir um administrador global, novas contas confirmadas podem ser promovidas no painel **Administradores da plataforma**. O painel confere o cadastro e a confirmação do e-mail antes de conceder acesso global. A pessoa promovida deve entrar novamente para atualizar a sessão.
+Depois que existir um administrador global, use **Administradores da plataforma → Enviar convite**. A pessoa abre o link, informa o nome e define a senha. O acesso global é concedido após a conclusão do cadastro. Convites pendentes podem ser reenviados ou revogados. Contas já confirmadas exigem uma confirmação explícita de promoção no painel.
+
+Em **Authentication → URL Configuration**, permita o redirecionamento de produção com o parâmetro `clari_admin_invite` na URL, por exemplo `https://clariace-calculator.iosei.co/?clari_admin_invite=*`. Em **Email Templates → Invite user**, use `{{ .ConfirmationURL }}` no link. O convite global expira em 24 horas. Configure SMTP próprio para produção.
 
 ## 3. Aprovar operadores
 

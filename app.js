@@ -5,8 +5,16 @@ const SUPABASE_URL = 'https://awnslocbcqolikzmaixz.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_uPqrlhFsvMXUE0QWDW432g_J4LBF9LM';
 const inviteParams = new URLSearchParams(window.location.hash.slice(1));
 const inviteSetupKey = 'clariace.manager-invite-setup';
+const adminInviteTokenKey = 'clariace.platform-admin-invite-token';
+const inviteUrl = new URL(window.location.href);
+const adminInviteToken = inviteUrl.searchParams.get('clari_admin_invite');
 if (inviteParams.get('type') === 'invite' && inviteParams.has('access_token')) {
   sessionStorage.setItem(inviteSetupKey, '1');
+  if (adminInviteToken) sessionStorage.setItem(adminInviteTokenKey, adminInviteToken);
+}
+if (adminInviteToken) {
+  inviteUrl.searchParams.delete('clari_admin_invite');
+  history.replaceState(null, '', inviteUrl);
 }
 let inviteSetup = sessionStorage.getItem(inviteSetupKey) === '1';
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
@@ -238,13 +246,17 @@ $('#password-recovery-form').addEventListener('submit', async event => {
     return;
   }
   if (inviteSetup) {
-    const { error: profileError } = await supabase.rpc('complete_manager_signup', { p_name: name });
-    if (profileError) {
+    const token = sessionStorage.getItem(adminInviteTokenKey);
+    const { data: accepted, error: profileError } = token
+      ? await supabase.rpc('complete_platform_admin_invite', { p_name: name, p_token: token })
+      : await supabase.rpc('complete_manager_signup', { p_name: name });
+    if (profileError || (token && accepted !== true)) {
       setStatus($('#password-recovery-status'), 'A senha foi salva, mas não foi possível concluir o cadastro. Tente novamente ou fale com o administrador.', 'error');
       return;
     }
     inviteSetup = false;
     sessionStorage.removeItem(inviteSetupKey);
+    sessionStorage.removeItem(adminInviteTokenKey);
   }
   passwordRecoveryMode = false;
   passwordRecoveryComplete = true;
@@ -473,6 +485,7 @@ supabase.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_OUT') {
     inviteSetup = false;
     sessionStorage.removeItem(inviteSetupKey);
+    sessionStorage.removeItem(adminInviteTokenKey);
     passwordRecoveryMode = false;
     passwordRecoveryComplete = false;
   }
@@ -560,6 +573,7 @@ function navigate(key, interactive = true) {
   currentView = key;
   ++unitReportRevision;
   if (key === 'managers') { setStatus($('#manager-status'),''); void loadManagers(); }
+  if (key === 'admins') { setStatus($('#platform-admin-status'),''); void loadPlatformAdminInvites(); }
   if (reportKinds.includes(key)) {
     if (currentProfile?.role === 'admin' && !reportUnit.value && institutionsFilter.value) reportUnit.value = institutionsFilter.value;
     void fetchUnitReport();
@@ -2387,35 +2401,105 @@ patientFilter.addEventListener('keydown', event => {
   }
 });
 
+async function loadPlatformAdminInvites() {
+  if (currentProfile?.role !== 'admin') return;
+  const session = sessionRevision;
+  const list = $('#platform-admin-invites');
+  list.replaceChildren(element('p','','Carregando convites…'));
+  const { data, error } = await supabase.rpc('list_platform_admin_invites');
+  if (session !== sessionRevision) return;
+  list.replaceChildren();
+  if (error || !Array.isArray(data)) {
+    list.append(element('p','','Não foi possível carregar os convites.'));
+    return;
+  }
+  if (!data.length) list.append(element('p','hint','Nenhum convite global pendente.'));
+  for (const invite of data) {
+    const card = element('article','manager-card');
+    const info = element('div');
+    info.append(element('strong','',invite.email),element('small','','Convite pendente · ' + formattedDate(invite.last_attempt_at)));
+    const actions = element('div','manager-actions');
+    const resend = element('button','secondary-button','Reenviar convite');
+    resend.type = 'button';
+    resend.onclick = async () => {
+      if (confirm('Reenviar o convite de administrador global para ' + invite.email + '?')) await sendPlatformAdminInvite(invite.email,resend);
+    };
+    const revoke = element('button','danger-button','Revogar convite');
+    revoke.type = 'button';
+    revoke.onclick = async () => {
+      if (!confirm('Revogar o convite global de ' + invite.email + '?')) return;
+      revoke.disabled = true;
+      const { error } = await supabase.rpc('revoke_platform_admin_invite',{p_email:invite.email});
+      if (session !== sessionRevision) return;
+      setStatus($('#platform-admin-status'),error ? 'Não foi possível revogar o convite.' : 'Convite revogado.',error ? 'error' : 'success');
+      if (!error) void loadPlatformAdminInvites();
+      else revoke.disabled = false;
+    };
+    actions.append(resend,revoke);
+    card.append(info,actions);
+    list.append(card);
+  }
+}
+
+async function sendPlatformAdminInvite(email, button) {
+  const session = sessionRevision;
+  button.disabled = true;
+  setStatus($('#platform-admin-status'),'Solicitando convite…');
+  try {
+    const { data, error } = await supabase.functions.invoke('invite-platform-admin',{body:{email}});
+    if (session !== sessionRevision) return false;
+    if (error) {
+      let code = '';
+      try { code = (await error.context.json()).error; } catch { /* resposta indisponível */ }
+      const messages = {
+        cooldown: 'Aguarde antes de reenviar. Há um limite de 60 segundos por convite e de 10 convites por hora.',
+        email_limit: 'O Supabase atingiu o limite de e-mails. Aguarde e tente novamente.',
+        not_allowed: 'Apenas administradores globais podem enviar este convite.',
+        account_pending: 'Já existe uma conta pendente para esse e-mail. Confirme a conta existente antes de promover ou use outro e-mail.',
+        binding_failed: 'Não foi possível vincular a nova conta ao convite. Solicite revisão ao administrador da plataforma.',
+        invite_failed: 'O Supabase não confirmou o envio. Confira o SMTP e tente novamente.'
+      };
+      setStatus($('#platform-admin-status'),messages[code] || 'Não foi possível solicitar o convite.','error');
+      void loadPlatformAdminInvites();
+      return false;
+    }
+    if (data?.status === 'existing') {
+      if (!confirm('A conta já está confirmada. Promover ' + email + ' a administrador global com acesso a todas as unidades?')) {
+        setStatus($('#platform-admin-status'),'Promoção cancelada.');
+        return false;
+      }
+      const promoted = await supabase.rpc('admin_promote_platform_admin',{p_email:email});
+      if (promoted.error) {
+        setStatus($('#platform-admin-status'),'Não foi possível promover a conta.','error');
+        return false;
+      }
+      setStatus($('#platform-admin-status'),'Conta promovida a administrador global. A pessoa deve entrar novamente.','success');
+      void populateAdminData();
+    } else {
+      setStatus($('#platform-admin-status'),'Convite solicitado ao Supabase. A pessoa deve abrir o link para concluir o cadastro.','success');
+    }
+    void loadPlatformAdminInvites();
+    return true;
+  } catch {
+    if (session === sessionRevision) setStatus($('#platform-admin-status'),'Não foi possível solicitar o convite. Verifique a conexão.','error');
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 $('#platform-admin-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (currentProfile?.role !== 'admin') return;
-  const email = $('#platform-admin-email').value.trim().toLowerCase();
-  if (!email || !$('#platform-admin-email').checkValidity()) {
-    setStatus($('#platform-admin-status'), 'Informe um e-mail válido.', 'error');
-    $('#platform-admin-email').focus();
+  const field = $('#platform-admin-email');
+  const email = field.value.trim().toLowerCase();
+  if (!email || !field.checkValidity()) {
+    setStatus($('#platform-admin-status'),'Informe um e-mail válido.','error');
+    field.focus();
     return;
   }
-  if (!window.confirm(`Promover ${email} a administrador global do ClariACE? Essa conta terá acesso a todas as unidades e relatórios.`)) return;
-  const button = $('#promote-platform-admin');
-  button.disabled = true;
-  setStatus($('#platform-admin-status'), 'Validando a conta e aplicando a promoção…');
-  const { data, error } = await supabase.rpc('admin_promote_platform_admin', { p_email: email });
-  button.disabled = false;
-  if (error) {
-    const message = String(error.message || '').toLowerCase();
-    const help = message.includes('no profile')
-      ? 'Não encontramos um cadastro para esse e-mail. Peça à pessoa para criar e confirmar a conta primeiro.'
-      : message.includes('must be confirmed')
-        ? 'A conta ainda precisa confirmar o e-mail antes de receber acesso global.'
-        : 'Não foi possível promover a conta. Confirme o e-mail e tente novamente.';
-    setStatus($('#platform-admin-status'), help, 'error');
-    return;
-  }
-  const promotedEmail = Array.isArray(data) ? data[0]?.email : null;
-  setStatus($('#platform-admin-status'), `A conta ${promotedEmail || email} agora é administradora global. Ela deve entrar novamente para atualizar as permissões.`, 'success');
-  $('#platform-admin-email').value = '';
-  await populateAdminData();
+  if (!confirm('Convidar ' + email + ' para administração global? O acesso inclui todas as unidades e relatórios.')) return;
+  if (await sendPlatformAdminInvite(email,$('#promote-platform-admin'))) field.value = '';
 });
 
 supabase.auth.getSession().then(({ data, error }) => {
