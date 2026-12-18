@@ -152,10 +152,10 @@
 .manager-guide p{margin:0;font-size:13px;line-height:1.55}
 .platform-admin-form{display:flex;align-items:flex-end;gap:12px;max-width:740px}
 .platform-admin-form .field{flex:1;min-width:0;margin:0}
-.platform-admin-form .secondary-button{min-height:46px;white-space:nowrap}
+.platform-admin-form .primary{width:auto;flex:none;padding:0 24px;white-space:nowrap}
 .manager-scope-note{margin:12px 0 0;color:#617b83;font-size:12px;line-height:1.5}
 .manager-toggle{padding-inline:8px}
-@media(max-width:560px){.platform-admin-form{align-items:stretch;flex-direction:column}.platform-admin-form .secondary-button{width:100%;white-space:normal}.manager-guide{padding:15px}}
+@media(max-width:560px){.platform-admin-form{align-items:stretch;flex-direction:column}.platform-admin-form .primary{width:100%;white-space:normal}.manager-guide{padding:15px}}
 
 /* Painel de gestão */
 body:has(#dashboard-screen:not([hidden])) .intro,
