@@ -36,10 +36,16 @@ Deno.serve(async (req: Request) => {
     const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
       auth: { persistSession: false, autoRefreshToken: false }
     });
-    if (!action.user_id) {
-      // Reserve a new passwordless Auth identity atomically. Never adopt an unknown pending account.
+    let invitedId = action.user_id;
+    if (!invitedId) {
+      // Auth may generate an initial password. Only bind the user created by this request.
       const { data: created, error: createError } = await admin.auth.admin.createUser({ email, email_confirm: false });
-      if (createError || !created.user) return reply(409, { error: 'account_pending' });
+      if (createError || !created.user?.id) {
+        if (createError?.status === 429) return reply(429, { error: 'email_limit' });
+        if (['email_exists','user_already_exists'].includes(createError?.code || '')) return reply(409, { error: 'account_pending' });
+        return reply(502, { error: 'creation_failed' });
+      }
+      invitedId = created.user.id;
       const { error: bindError } = await admin.rpc('bind_platform_admin_invite', {
         p_email: email, p_token: action.token, p_user: created.user.id
       });
@@ -50,10 +56,11 @@ Deno.serve(async (req: Request) => {
         return reply(409, { error: 'account_pending' });
       }
     }
-    const { error } = await admin.auth.admin.inviteUserByEmail(email, {
+    const { data: invitation, error } = await admin.auth.admin.inviteUserByEmail(email, {
       redirectTo: site + '?clari_admin_invite=' + encodeURIComponent(action.token)
     });
     if (error) return reply(error.status === 429 ? 429 : 502, { error: error.status === 429 ? 'email_limit' : 'invite_failed' });
+    if (invitation?.user?.id !== invitedId) return reply(502, { error: 'binding_failed' });
     return reply(200, { status: 'invited' });
   } catch {
     return reply(500, { error: 'unexpected' });

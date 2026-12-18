@@ -15,7 +15,7 @@ function makeHandler({ user = {id:'admin'}, action = {status:'invite',token:'pri
     mockClient:()=>({auth:{getUser:async()=>({data:{user},error:user?null:new Error()}),
       admin:{createUser:async()=>({data:{user:createError?null:{id:'new-user'}},error:createError}),
         getUserById:async()=>({data:{user:{email:'admin@example.com'}},error:null}),
-        inviteUserByEmail:async(email,options)=>{sent.push({email,options});return {error:mailError};}}},
+        inviteUserByEmail:async(email,options)=>{sent.push({email,options});return {error:mailError,data:{user:{id:'new-user'}}};}}},
       rpc:async(name)=>name==='bind_platform_admin_invite'?{error:null}:{data:action,error:rpcError}})
   });
   const request = (origin='https://clariace-calculator.iosei.co') => new Request('https://example.test/', {
@@ -42,6 +42,17 @@ test('sends token only in redirect and reports provider failure',async()=>{
   const failed=makeHandler({mailError:{status:429}}); assert.equal((await failed.handler(failed.request())).status,429);
 });
 test('never adopts an unknown pending account',async()=>{
-  const f=makeHandler({createError:new Error('duplicate')});
+  const f=makeHandler({createError:{code:'email_exists'}});
   assert.equal((await f.handler(f.request())).status,409); assert.equal(f.sent.length,0);
+});
+test('keeps the bound identity on resend and rejects an identity mismatch',async()=>{
+  for(const [user_id,status] of [['new-user',200],['different-user',502]]) {
+    const f=makeHandler({action:{status:'invite',user_id,token:'new-token'}});
+    assert.equal((await f.handler(f.request())).status,status);
+  }
+});
+test('does not report an Auth outage as a duplicate account',async()=>{
+  const f=makeHandler({createError:{status:500}});
+  assert.equal((await f.handler(f.request())).status,502);
+  assert.equal(f.sent.length,0);
 });

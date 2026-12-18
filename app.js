@@ -11,6 +11,7 @@ const adminInviteToken = inviteUrl.searchParams.get('clari_admin_invite');
 if (inviteParams.get('type') === 'invite' && inviteParams.has('access_token')) {
   sessionStorage.setItem(inviteSetupKey, '1');
   if (adminInviteToken) sessionStorage.setItem(adminInviteTokenKey, adminInviteToken);
+  else sessionStorage.removeItem(adminInviteTokenKey);
 }
 if (adminInviteToken) {
   inviteUrl.searchParams.delete('clari_admin_invite');
@@ -2455,6 +2456,7 @@ async function sendPlatformAdminInvite(email, button) {
         cooldown: 'Aguarde antes de reenviar. Há um limite de 60 segundos por convite e de 10 convites por hora.',
         email_limit: 'O Supabase atingiu o limite de e-mails. Aguarde e tente novamente.',
         not_allowed: 'Apenas administradores globais podem enviar este convite.',
+        creation_failed: 'O Supabase não conseguiu criar a conta. Nenhum convite foi enviado.',
         account_pending: 'Já existe uma conta pendente para esse e-mail. Confirme a conta existente antes de promover ou use outro e-mail.',
         binding_failed: 'Não foi possível vincular a nova conta ao convite. Solicite revisão ao administrador da plataforma.',
         invite_failed: 'O Supabase não confirmou o envio. Confira o SMTP e tente novamente.'
